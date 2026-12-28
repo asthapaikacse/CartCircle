@@ -1,3 +1,4 @@
+import {beginGoogle,readGoogle,googleIdentity} from "../lib/google.mjs";
 import {revision} from "../lib/legal.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { env, local, tx, schema, single } from "../lib/db.mjs";
@@ -576,6 +577,39 @@ async function limit(k, max, sec, now) {
     429,
   );
 }
+function googleConfig(){
+  ok(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.APP_SECRET?.length>=32,'Google sign-in is not configured',503);
+  return {clientId:env.GOOGLE_CLIENT_ID,clientSecret:env.GOOGLE_CLIENT_SECRET,secret,redirectUri:'https://cartcircle-n5cs.vercel.app/api/cart'};
+}
+function sessionCookie(user,now){
+  const s=[user.id,user.epoch,now+604800000].join('.');
+  return 'cc='+s+'.'+hash(revision+s)+'; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800'+(local?'':'; Secure');
+}
+const googleCookie=(value,age)=>'cc_google='+value+'; HttpOnly; Secure; SameSite=Lax; Path=/api/cart; Max-Age='+age;
+async function googleCallback(req,res){
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('Referrer-Policy','no-referrer');
+  const clear=googleCookie('',0);
+  res.setHeader('Set-Cookie',clear);
+  try{
+    const config=googleConfig();
+    const query=new URL(req.url,'https://cartcircle-n5cs.vercel.app').searchParams;
+    const data=readGoogle(req.headers.cookie?.match(/(?:^|;\s*)cc_google=([^;]+)/)?.[1],query.get('state'),config,revision);
+    ok(!query.has('error'),'Google sign-in cancelled');
+    const p=await googleIdentity(query.get('code'),data.verifier,config);
+    if(!init) init=setup().catch(e=>{init=null;throw e});
+    await init;
+    const now=Date.now();
+    const user=await tx(async q=>{
+      const rows=await q("insert into users(id,email,name,profile) values($1,$2,$3,$4) on conflict(email) do update set profile=users.profile || excluded.profile where users.profile->>'googleSub' is null or users.profile->>'googleSub'=$5 returning id,epoch",[id(),p.email,p.name,{googleSub:p.sub,agreement:{revision,acceptedAt:now,adultDeclared:true}},p.sub]);
+      ok(rows.length===1,'Account identity mismatch',403);
+      return rows[0];
+    });
+    res.setHeader('Set-Cookie',[clear,sessionCookie(user,now)]);
+    res.setHeader('Location','/');
+  }catch(e){res.setHeader('Location','/?google_error=1');}
+  res.statusCode=303;res.end();
+}
 async function handler(req, res) {
   const now = Date.now();
   res.setHeader("Cache-Control", "private, no-store");
@@ -607,6 +641,13 @@ async function handler(req, res) {
         await q("delete from " + table + " where expires<$1", [now]);
       await q("update users set loc=null,expires=null where expires<$1", [now]);
     });
+  if(a==='googleStart'){
+    ok(b.terms===revision && b.privacy===revision,'Review the current terms and privacy notice before continuing.');
+    await limit('google:'+ (req.headers['x-vercel-forwarded-for']||'local'),30,900,now);
+    const g=beginGoogle(googleConfig(),revision,now);
+    res.setHeader('Set-Cookie',googleCookie(g.cookie,600));
+    return {url:g.url};
+  }
   if (a === "login" || a === "verify") {
     ok(b.terms===revision && b.privacy===revision, "Review the current terms and privacy notice before continuing.");
     let email = str(b.email, 200).toLowerCase();
@@ -737,6 +778,7 @@ async function handler(req, res) {
 }
 export default async (req, res) => {
   try {
+    if(req.method==='GET') return await googleCallback(req,res);
     res.end(JSON.stringify(await handler(req, res)));
   } catch (e) {
     if (local && !e.status) console.error(e);

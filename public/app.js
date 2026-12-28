@@ -129,7 +129,7 @@ function agreementFields(){
  <label class="choice"><input type="checkbox" name="privacy" required value="${window.ccRevision}"><span>I have read the <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a> and agree to the use of my account and activity data to sign me in, coordinate orders and keep the service secure. Location and push alerts are optional.</span></label>`;
 }
 function login(pin) {
-  root.innerHTML = `<div class="login"><div>${brand}<h1>Small orders.<br>Shared deliveries.</h1><p>Find people nearby who need a few things too. Fill a cart together and split the bill.</p>${art}</div>${card(pin !== undefined ? `<h2>Check your email</h2><p class="sub" style="color:#456">Enter the code for ${esc(auth.email)}.</p>${pin ? badge("Local demo code: " + pin) : ""}${form("verify", field("pin", "Six-digit code", "", "text", true, 'autocomplete="one-time-code"'), "Sign in")}${btn("Change email", "restart")}` : `<div class="tag" style="color:#175">Neighbourhood shopping</div><h2>Join your circle</h2>${form("login", field("name", "Display name", "", "text", true, 'maxlength="35"') + field("email", "Email address", "", "email") + agreementFields(), "Send sign-in code")}<br><small>One email code. No password. Your email stays private.</small>`)}</div>`;
+  root.innerHTML = `<div class="login"><div>${brand}<h1>Small orders.<br>Shared deliveries.</h1><p>Find people nearby who need a few things too. Fill a cart together and split the bill.</p>${art}</div>${card(pin !== undefined ? `<h2>Check your email</h2><p class="sub" style="color:#456">Enter the code for ${esc(auth.email)}.</p>${pin ? badge("Local demo code: " + pin) : ""}${form("verify", field("pin", "Six-digit code", "", "text", true, 'autocomplete="one-time-code"'), "Sign in")}${btn("Change email", "restart")}` : `<div class="tag" style="color:#175">Neighbourhood shopping</div><h2>Join your circle</h2>${form("googleStart", agreementFields(), "Continue with Google")}<p class="sub">Use a Gmail account. Or sign in with an email code (if enabled).</p>${form("login", field("name", "Display name", "", "text", true, 'maxlength="35"') + field("email", "Email address", "", "email") + agreementFields(), "Send sign-in code")}<br><small>One email code. No password. Your email stays private.</small>`)}</div>`;
   icons();
 }
 function applySelection(){
@@ -608,6 +608,11 @@ function fields(a, v) {
 async function run(a, v = "", d = null) {
   if (a === "dismiss") return dlg.close();
   if (a === "restart") return login();
+  if (a === "googleStart") {
+    const r=await api(a,d);
+    location.assign(r.url);
+    return;
+  }
   if (a === "login") {
     auth = d;
     let r = await api(a, d);
@@ -1003,7 +1008,8 @@ document.onsubmit=e=>{
 };
 refresh().catch((e) => {
   login();
-  if (!e.message.includes("Sign in")) toast(e.message);
+  if(new URLSearchParams(location.search).has("google_error")){history.replaceState(null,"",location.pathname);toast("Google sign-in failed. Use a verified Gmail account and try again.");}
+  else if (!e.message.includes("Sign in")) toast(e.message);
 });
 setInterval(() => {
   if (
