@@ -1,27 +1,6 @@
-
-added 34 packages in 42s
-
-> cartcircle@1.0.0 build
-> node build.mjs
-
-
-> cartcircle@1.0.0 test
-> node --test tests/*.test.mjs
-
-✔ radius and uncertainty (10.67316ms)
-✔ exact split (12.073288ms)
-✔ three accounts, one out of range, settlement and pickup (15108.845133ms)
-ℹ tests 3
-ℹ suites 0
-ℹ pass 3
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 0
-ℹ todo 0
-ℹ duration_ms 16532.97283
-
-> cartcircle@1.0.0 load
-> node tests/load.mjs
-
-Local concurrent state reads: 100 p95 ms: 1721
-Join attempts 100 accepted 10
+Optional location update (v2) local validation
+- node build.mjs: passed
+- npm test: 3/3 passed. Distance bounds, rounding, manual create/search/skip, inaccurate GPS fallback, hidden invite, no-GPS chat, full purchase, payment and refund.
+- npm run load: 100 simultaneous local reads, p95 1714 ms. 100 join attempts for 10 seats, 10 accepted.
+- Chromium mobile viewport: manual create/search/join, skip, community chat and order pickup reminder passed.
+Production Vercel/Neon/Resend integration was not tested.

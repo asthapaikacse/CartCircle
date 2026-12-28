@@ -68,17 +68,6 @@ const locValid = (l) =>
   l.err <= 900 &&
   [100, 300, 500, 900].includes(l.radius);
 const band = (d) => [100, 300, 500, 900].find((n) => d <= n);
-const allNear = (list, zone) =>
-  list.every(
-    (l, i) =>
-      fresh(l) &&
-      near(l, zone) &&
-      list.slice(0, i).every((m) => near(l, m, zone.radius)),
-  );
-const peopleLoc = async (q, keys) =>
-  (await q("select id,loc from users where id=any($1::text[])", [keys])).map(
-    (r) => r.loc,
-  );
 async function main(q, b, user, now) {
   const { id: u, name, profile: f, loc: l, email } = user,
     a = b.action,
@@ -189,7 +178,7 @@ async function main(q, b, user, now) {
     let point = b.point;
     if (b.zone) {
       let g = (await q("select d from circles where id=$1", [b.zone]))[0]?.d;
-      ok(g && token(g.id, now) === b.pin, "Expired or incorrect zone code");
+      ok(g?.zone && token(g.id, now) === b.pin, "This circle has no GPS check-in point or the code is invalid");
       point = { ...g.zone, err: 30, radius: b.radius };
     }
     ok(locValid(point), "Location unavailable or too imprecise");
@@ -207,13 +196,11 @@ async function main(q, b, user, now) {
     return {};
   }
   if (a === "create") {
-    ok(fresh(l), "Check in at the pickup point and try again.");
-    // Round the stored centre and account for rounding in the radius check.
-    const zone = {lat: +l.lat.toFixed(4), lng: +l.lng.toFixed(4), radius:b.radius, err:8};
-    ok(
-      locValid(zone) && fresh(l) && near(l, zone),
-      "Check in again with better location accuracy or select a wider radius",
-    );
+    let zone = null;
+    if (b.anchor === true && fresh(l) && locValid(l)) {
+      const candidate = {lat:+l.lat.toFixed(4), lng:+l.lng.toFixed(4), radius:l.radius, err:l.err+8};
+      if (locValid(candidate) && near(l,candidate)) zone = candidate;
+    }
     ok(["Open", "Approval", "Hidden"].includes(b.policy));
     let currency = str(b.currency, 3).toUpperCase();
     ok(
@@ -224,7 +211,7 @@ async function main(q, b, user, now) {
       id: id(),
       owner: u,
       name: str(b.name, 60),
-      area: str(b.area),
+      area: str(b.area,80,false),
       pickup: str(b.pickup, 150),
       rules: str(b.rules, 400),
       access: str(b.access, 160,false)||"Public pickup",
@@ -239,32 +226,29 @@ async function main(q, b, user, now) {
     };
     await q("insert into circles values($1,$2,$3,$4)", [
       g.id,
-      zone.lat,
-      zone.lng,
+      zone?.lat ?? null,
+      zone?.lng ?? null,
       g,
     ]);
     cache.clear();
-    return { gid: g.id };
+    return { gid: g.id, anchored:!!zone };
   }
   if (a === "state") {
-    let nearbyIds = await candidates(q, l);
-    let groups = await q(
-      "select d from circles where (id=any($1::text[]) and d->>'policy'!='Hidden') or d->'members' ? $2 or d->>'invite'=$3 limit 150",
-      [nearbyIds, u, b.invite || "-"],
+    const gps = b.discovery === "gps";
+    const skipped = b.discovery === "skip";
+    const query = str(b.query,100,false).toLowerCase();
+    const nearbyIds = gps ? await candidates(q,l) : [];
+    const groups = await q(
+      "select d from circles where d->'members' ? $2 or d->>'invite'=$3 or (d->>'policy'!='Hidden' and (($4::boolean and id=any($1::text[])) or ($5::boolean and ($6='' or strpos(lower(concat_ws(' ',d->>'name',d->>'area')), $6)>0)))) order by (d->'members' ? $2 or d->>'invite'=$3) desc limit 150",
+      [nearbyIds,u,b.invite||"-",gps,!gps&&!skipped,query],
     );
-    let circles = [],
-      active,
-      locations = new Map();
-    for (let { d: g } of groups) {
-      let member = !!g.members[u],
-        owner = g.owner === u,
-        allowed = fresh(l) && near(l, g.zone),
-        invited = g.invite && b.invite === g.invite && now < g.inviteUntil;
-      if (
-        !member &&
-        (!allowed || g.banned[u] || (g.policy === "Hidden" && !invited))
-      )
-        continue;
+    let circles = [], active;
+    for (let {d:g} of groups) {
+      const member = !!g.members[u], owner = g.owner === u;
+      const nearby = fresh(l) && near(l,g.zone);
+      const invited = !!(g.invite && b.invite===g.invite && now<g.inviteUntil);
+      if ((!member && g.banned[u]) || (!member && !invited && (g.policy==="Hidden" || skipped || (gps && !nearby)))) continue;
+      const allowed = member;
       let item = {
         id: g.id,
         name: g.name,
@@ -274,45 +258,27 @@ async function main(q, b, user, now) {
         rules: g.rules,
         count: keys(g.members).length,
         currency: g.currency,
-        cap: g.zone.radius,
+        cap: g.zone?.radius ?? null,
+        anchored: !!g.zone,
         tz: g.tz,
         member,
         owner,
         allowed,
         pending: !!g.pending[u],
-        band: allowed ? band(distance(l, g.zone) + l.err) : 0,
+        band: gps && nearby ? band(distance(l,g.zone)+l.err+g.zone.err) : 0,
       };
       if (owner)
         Object.assign(item, {
           applications: g.pending,
           invite: g.inviteUntil > now ? g.invite : null,
-          pin: token(g.id, now),
+          pin: g.zone ? token(g.id,now) : null,
           banned: g.banned,
         });
-      if (member && allowed) {
-        let localIds = new Set();
-        for (let x of await q(
-          "select id,loc from users where id=any($1::text[]) and expires>$2",
-          [keys(g.members), now],
-        )) {
-          if (g.id === b.gid) locations.set(x.id, x.loc);
-          if (
-            x.id === u ||
-            (near(x.loc, l, g.zone.radius) && near(x.loc, g.zone))
-          )
-            localIds.add(x.id);
-        }
-        item.members = owner
-          ? g.members
-          : Object.fromEntries(
-              Object.entries(g.members).filter(([i]) => localIds.has(i)),
-            );
-        item.pickup = g.pickup;
-        item.requests = g.requests.filter(
-          (r) =>
-            r.until > now && localIds.has(r.uid) && !f.block?.includes(r.uid),
-        );
-        if (g.id === b.gid) active = g;
+      if(member){
+        item.members=g.members;
+        item.pickup=g.pickup;
+        item.requests=g.requests.filter(r=>r.until>now && g.members[r.uid] && !f.block?.includes(r.uid));
+        if(g.id===b.gid) active=g;
       }
       circles.push(item);
     }
@@ -324,10 +290,7 @@ async function main(q, b, user, now) {
     for (let { d: o } of rows) {
       if (!o.people[u]) {
         if (o.until <= now || f.block?.includes(o.host) || !active) continue;
-        let ids = keys(o.people);
-        let pts = ids.map((i) => locations.get(i)).filter(Boolean);
-        if (pts.length !== ids.length || !allNear([l, ...pts], active.zone))
-          continue;
+        if(!keys(o.people).every(i=>active.members[i]))continue;
       }
       let view = project(o, u);
       if (view.joined && o.until <= now && o.status === "Open")
@@ -376,9 +339,11 @@ async function main(q, b, user, now) {
     return {};
   };
   const localOnly = () =>
-    ok(member && nearby, "Check in near this pickup point first", 403);
+    ok(member && !g.banned[u], "Join this circle first", 403);
   if (a === "join") {
-    ok(nearby && !member && !g.banned[u], "Membership unavailable");
+    ok(!member && !g.banned[u], "Membership unavailable");
+    const invited = g.invite && b.invite===g.invite && g.inviteUntil>now;
+    if(b.discovery==="gps" && !invited)ok(nearby,"No match within your radius. Use manual search to join without GPS.");
     if (
       g.policy === "Open" ||
       (g.invite && g.invite === b.invite && g.inviteUntil > now)
@@ -504,8 +469,7 @@ async function main(q, b, user, now) {
         (!r.start || !o.start || (r.start < o.end && r.end > o.start)) &&
         r.store.toLowerCase() === o.store.toLowerCase(),
     )) {
-      let [other] = await peopleLoc(q, [r.uid]);
-      if (allNear([l, other], g.zone)) {
+      if (g.members[r.uid]) {
         await notify(
           q,
           [r.uid],
@@ -525,16 +489,7 @@ async function main(q, b, user, now) {
     if (o) ok(o.people[u] && !o.people[u].removed);
     else localOnly();
     const room = o?.id || g.id;
-    let visible = o
-      ? keys(o.people)
-      : (
-          await q(
-            "select id,loc from users where id=any($1::text[]) and expires>$2",
-            [keys(g.members), now],
-          )
-        )
-          .filter((x) => near(x.loc, l, g.zone.radius) && near(x.loc, g.zone))
-          .map((x) => x.id);
+    let visible = o ? keys(o.people).filter(i=>!o.people[i].removed) : keys(g.members);
     visible.push(u);
     if (a === "messages")
       return {
@@ -581,11 +536,6 @@ async function main(q, b, user, now) {
         (a !== "lock" || o.lines.some((l) => l.uid === i)),
     );
     ok(ids.every(i=>g.members[i]),"A participant left or was suspended. Resolve membership first.");
-    let pts = await peopleLoc(q, ids);
-    ok(
-      pts.length === ids.length && allNear([l, ...pts], g.zone),
-      "Everyone must refresh check-in within the selected radius",
-    );
   }
   if (["item", "remove"].includes(a)) localOnly();
   change(o, b, u, name, now);

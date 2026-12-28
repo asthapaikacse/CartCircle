@@ -16,7 +16,7 @@ let S,
   msgs = [],
   reply = "",
   offset = 0,
-  filter = "";
+  filter = "", discovery = "manual";
 const esc = (v) =>
     String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";"),
   ic = (n) => (n ? `<i data-lucide="${n}"></i>` : ""),
@@ -64,7 +64,7 @@ async function api(action, data = {}) {
       action,
       key: crypto.randomUUID(),
       rev: O?.rev,
-      invite,
+      invite, discovery, query:filter,
       ...data,
     }),
   });
@@ -153,7 +153,7 @@ async function refresh() {
   render();
 }
 const check = () =>
-  btn(M.exp > now() ? M.radius + " m" : "Check in", "location", "map-pin");
+  btn(discovery==="gps" && M.exp > now() ? M.radius + " m" : "Location (optional)", "location", "map-pin");
 function render() {
   let nav = ["Home", "Circles", "Orders", "Chat", "Account"]
     .map((p, i) =>
@@ -172,7 +172,7 @@ function render() {
 }
 function home() {
   let active = G?.allowed;
-  return `<section class="hero"><div><div class="tag">${active ? esc(G.name) + " · " + esc(G.area) : "Shop close to home"}</div><h1>${active ? "What do you need?" : "Find your first circle"}</h1><p>${active ? "Start a group order or ask someone to add an item. Meet at " + esc(G.pickup) + "." : "Check in to find a nearby group. The default radius is 300 m and never expands on its own."}</p>${active ? actions(btn("Start order", "newOrder", "plus", "lime"), btn("Request item", "request", "clipboard-list")) : actions(btn("Check in", "location", "locate-fixed", "lime"), btn("Browse circles", "nav", "users", "alt", "Circles"))}</div>${art}</section>
+  return `<section class="hero"><div><div class="tag">${active ? esc(G.name) + " · " + esc(G.area) : "Shop close to home"}</div><h1>${active ? "What do you need?" : "Find your first circle"}</h1><p>${active ? "Start a group order or ask someone to add an item. Meet at " + esc(G.pickup) + "." : "Search by hostel, campus or neighbourhood. GPS is optional."}</p>${active ? actions(btn("Start order", "newOrder", "plus", "lime"), btn("Request item", "request", "clipboard-list")) : actions(btn("Use GPS", "location", "locate-fixed", "lime"), btn("Browse circles", "nav", "users", "alt", "Circles"))}</div>${art}</section>
  <div class="split"><div>${row("<h2>Live orders</h2>", btn("Refresh", "refresh", "refresh-cw", "plain"))}<br>${
    S.orders
      .filter(
@@ -207,7 +207,7 @@ function orders() {
 function circles() {
   return (
     row("<h1>Circles</h1>", btn("Create circle", "create", "plus", "")) +
-    `<p>Only nearby groups are available to join. Check in again after five minutes.</p><input id="search" placeholder="Search area, name, hostel or gate" aria-label="Filter circles"><div class="grid pad">` +
+    `<p>Find a circle without sharing GPS. Confirm the pickup point before joining.</p>${actions(btn("Manual search","manual","search",discovery==="manual"?"":"alt"),btn("Nearby GPS","location","locate-fixed",discovery==="gps"?"":"alt"),btn("My circles only","skipLocation","users",discovery==="skip"?"":"alt"))}${discovery==="manual"?form("searchCircles",field("query","Search by circle name or area",filter,"search",false,'maxlength="100"'),"Search"):""}<div class="grid pad">` +
     (S.circles
       .map((g) =>
         card(
@@ -215,7 +215,7 @@ function circles() {
             "<h2>" + esc(g.name) + "</h2>",
             badge(g.member ? "Joined" : g.policy),
           ) +
-            `<p>${esc(g.area)} · ${g.count} members · ${g.band ? "Within " + g.band + " m" : "Check in required"}</p><p>${esc(g.access)}</p><small>${esc(g.rules)} · ${esc(g.tz)} · ${g.currency}</small>` +
+            `<p>${esc(g.area)} · ${g.count} members · ${g.band ? "GPS estimate within " + g.band + " m" : "Distance unverified"}</p><p>${esc(g.access)}</p><small>${esc(g.rules)} · ${esc(g.tz)} · ${g.currency}</small>` +
             actions(
               g.member
                 ? btn("Open", "choose", "arrow-right", "", g.id)
@@ -231,14 +231,14 @@ function circles() {
             ),
         ),
       )
-      .join("") || empty("No matches yet. Check in or create a circle.")) +
+      .join("") || empty("No circles found. Search another area or create a circle.")) +
     "</div>"
   );
 }
 function manage(g) {
   modal(
     g.name,
-    `<p>Zone check-in · ${badge(g.pin)}<br><small>Share on site only. Code changes every five minutes.</small></p><small>Zone ID · ${g.id}</small>${actions(btn("New invite", "invite"), btn("Revoke", "revoke"))}${g.invite ? field("url", "24-hour invite link", location.origin + "/?invite=" + g.invite) : ""}` +
+    `<p>Zone check-in · ${badge(g.pin||"Unavailable (manual circle)")}<br><small>Share on site only. Code changes every five minutes.</small></p><small>Zone ID · ${g.id}</small>${actions(btn("New invite", "invite"), btn("Revoke", "revoke"))}${g.invite ? field("url", "24-hour invite link", location.origin + "/?invite=" + g.invite) : ""}` +
       Object.entries(g.applications)
         .map(([i, n]) =>
           row(
@@ -418,7 +418,7 @@ function chat() {
       ),
     ) +
     card(
-      `<aside class="pickup-bot" role="status">${ic("bot")}<div><b>CartCircle Bot</b><div>Pickup point is: <strong>${esc(O ? O.pickup : G?.pickup) || "Please confirm in chat"}</strong></div></div></aside>` +
+      `<aside class="pickup-bot" role="status">${ic("bot")}<div><b>CartCircle Bot</b><div>Pickup point is: <strong>${esc(O ? O.pickup : G?.pickup) || "Please confirm in chat"}</strong><small>Confirm the meeting point with your group.</small></div></div></aside>` +
       btn("Earlier messages", "earlier") +
         `<div class="chat">${msgs.map((m) => `<div class="bubble ${m.uid === M.id ? "mine" : ""}"><b>${esc(m.name)}</b> <small>${time(m.stamp)}</small><br><small>${esc(m.reply)}</small><p>${esc(m.body)}</p>${actions(btn("Reply", "reply", "", "plain", m.id), m.uid !== M.id ? btn("Block", "block", "", "plain", m.uid) + btn("Report", "report", "", "plain", room + "/" + m.id) : "", G?.owner && !O ? btn("Delete", "removePost", "", "warn", m.id) : "")}</div>`).join("") || ""}</div>` +
         form(
@@ -510,19 +510,18 @@ function fields(a, v) {
     case "create":
       return (
         field("name", "Circle name") +
-        field("area", "City, country, postcode or campus", M.area) +
+        field("area", "Hostel, PG, campus or area (optional)", M.area,"text",false) +
         field("pickup", "Enter pickup point", "", "text", true, 'placeholder="Main gate, canteen or library steps" maxlength="150"') +
         "<p class='sub'>Pick a public place. Everyone in the circle will see this name in chat.</p>" +
         field("access", "Access details (optional)", "", "text", false, 'placeholder="East entrance, open until 9 pm" maxlength="160"') +
-        "<p class='sub'>Create the circle at the pickup point. We save your approximate check-in location for nearby matching.</p>" +
+        (M.exp>now()?'<label class="choice"><input type="checkbox" name="anchor" value="yes"><span>Include in GPS discovery using my current check-in (only if I am at the pickup point).</span></label>':"<p class='sub'>GPS is optional. People can find this circle by name or invitation.</p>") +
         field(
           "rules",
           "Community rules",
           "Collect on time. Agree before substitutions.",
         ) +
         field("currency", "Currency code", "INR") +
-        select("policy", "Membership", ["Open", "Approval", "Hidden"]) +
-        radios()
+        select("policy", "Membership", ["Open", "Approval", "Hidden"])
       );
     case "item":
       return (
@@ -596,7 +595,7 @@ async function run(a, v = "", d = null) {
     if (page === "Chat") {
       if (!G?.allowed) {
         page = "Circles";
-        toast("Open a nearby circle first");
+        toast("Join a circle first");
       } else room = gid;
     }
     return refresh();
@@ -641,7 +640,7 @@ async function run(a, v = "", d = null) {
         esc(o.access) +
         " · " +
         esc(o.slot) +
-        "</p><p>Only join if you can reach this pickup window. You will approve your final share before paying directly.</p>" +
+        "</p><p>Distance to other participants is unverified. Only join if you can reach this pickup window. You will approve your final share before paying directly.</p>" +
         form(
           "joinOrder",
           field(
@@ -713,17 +712,19 @@ async function run(a, v = "", d = null) {
     return run("view", v);
   }
   if (a==="clearLocation"){
-    await api(a);room="";dlg.close();await refresh();toast("Current check-in cleared.");return
+    await api(a);discovery="manual";room="";dlg.close();await refresh();toast("Current check-in cleared.");return
   }
-  if(a==="create" && !d && !(M.exp>now())) {
-    return run("location","create");
+  if(["manual","skipLocation","searchCircles"].includes(a)){
+    discovery=a==="skipLocation"?"skip":"manual";
+    filter=a==="searchCircles"?d.query.trim():"";
+    page="Circles";oid=room="";dlg.close();return refresh();
   }
   if (a === "location")
     return modal(
-      v==="create"?"Check in at the pickup point":"Nearby only",
-      "<p>Choosing current location sends one GPS reading and its accuracy to CartCircle for five minutes of local matching. You can use an on-site code instead, or skip check-in. Clear your check-in at any time. A public pickup point you create is stored separately.</p>" +
+      "Optional location",
+      "<p>Use GPS for nearby search (up to 900 m), search manually, or skip location. GPS is never required to use your circle.</p>" +
         (M.exp>now()?btn("Clear check-in","clearLocation"):"") +
-        form("gps", radios(), "Use current location",v) +
+        actions(btn("Manual search","manual","search"),btn("Skip location","skipLocation")) + form("gps", radios(), "Use current location",v) +
         (S.local ? btn("Use demo campus", "demo", "map-pin","alt",v) : "") +
         "<details><summary>Use an on-site code</summary>" +
         form(
@@ -754,11 +755,10 @@ async function run(a, v = "", d = null) {
     if (a === "demo")
       point = { lat: 30.354, lng: 76.362, err: 10, radius: 300 };
     await api("loc", a === "zone" ? { ...d, radius: +d.radius } : { point });
-    dlg.close();
+    discovery="gps";filter="";dlg.close();
     page = "Circles";
     oid = room = "";
     await refresh();
-    if(v==="create")return run("create");
     return;
   }
   if (a === "export") {
@@ -863,6 +863,7 @@ async function run(a, v = "", d = null) {
     );
   }
   if (a === "create") {
+    d.anchor=d.anchor==="yes";
     d.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (
       S.circles.some((g) => g.name.toLowerCase() === d.name.toLowerCase()) &&
@@ -914,6 +915,7 @@ async function run(a, v = "", d = null) {
   dlg.close();
   reply = "";
   await refresh();
+  if (a === "create" && d.anchor && !r.anchored) toast("Circle created. GPS was too imprecise, so its distance is unverified.");
   if (a === "invite") manage(S.circles.find((g) => g.id === gid));
   if (a === "send") $("[name=body]").focus();
 }

@@ -64,27 +64,31 @@ test("three accounts, one out of range, settlement and pickup", async () => {
   let h = await user("Host"),
     m = await user("Buyer"),
     far = await user("Far", 30.02);
-  gid = (
-    await h("create", {
-      radius: 300,
-      name: "Green Park",
-      area: "India",
-      pickup: "Gate",
-      rules: "Be kind",
-
-      currency: "INR",
-      tz: "Asia/Kolkata",
-      policy: "Open",
-    })
-  ).gid;
-  assert.equal((await far("state")).circles.length, 0);
-  await far("join", {}, true);
-  await m("clearLocation")
-  assert.equal((await m("state")).circles.length,0)
-  await m("join",{},true)
-  await m("loc",{point:{lat:30,lng:75,radius:300,err:8}})
+  const base={name:"Green Park",area:"India",pickup:"Gate",rules:"Be kind",currency:"INR",tz:"Asia/Kolkata",policy:"Open"};
+  // GPS-only discovery remains capped even when manual discovery is available.
+  const anchored=(await h("create",{...base,name:"GPS Park",anchor:true})).gid;
+  assert.equal((await far("state",{discovery:"gps"})).circles.length,0);
+  assert.equal((await m("state",{discovery:"gps"})).circles[0].id,anchored);
+  await far("join",{gid:anchored,discovery:"gps"},true);
+  await h("loc",{point:{lat:30,lng:75,radius:100,err:80}});
+  assert.equal((await h("create",{...base,name:"Imprecise",anchor:true})).anchored,false);
+  await h("clearLocation");
+  await m("clearLocation");
+  gid=(await h("create",{...base,area:"",anchor:true})).gid;
+  const found=(await m("state",{query:"Green Park"})).circles;
+  assert.equal(found.length,1);
+  assert.equal(found[0].band,0);
+  assert.equal(found[0].anchored,false);
+  assert.equal((await m("state",{discovery:"skip"})).circles.length,0);
+  assert.equal((await m("state",{discovery:"gps"})).circles.length,0);
+  const hidden=(await h("create",{...base,name:"Private",policy:"Hidden"})).gid;
+  await m("join",{gid:hidden},true);
+  await h("invite",{gid:hidden});
+  const invite=(await h("state")).circles.find(c=>c.id===hidden).invite;
+  assert((await m("state",{discovery:"skip",invite})).circles.some(c=>c.id===hidden));
+  await m("join",{gid:hidden,invite});
   await m("join");
-  assert.equal((await m("state")).circles[0].pickup,"Gate");
+  assert.equal((await m("state")).circles.find(c=>c.id===gid).pickup,"Gate");
   let who = (await m("state")).me.id;
   await m("send", { body: "Hi" });
   assert.equal((await h("messages")).messages.length, 1);
@@ -118,6 +122,7 @@ test("three accounts, one out of range, settlement and pickup", async () => {
     max: 19000,
   });
   await move(h, "lock");
+  assert.equal((await m("state")).me.exp,undefined);
   let o = (await h("state")).orders[0];
   await move(h, "quote", {
     prices: Object.fromEntries(o.lines.map((l) => [l.id, l.total])),
