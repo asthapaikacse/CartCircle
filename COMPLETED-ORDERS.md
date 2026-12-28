@@ -1,0 +1,2 @@
+# Completed orders
+Account (profile) contains a private expandable history of the latest 100 closed orders, newest first. Cancelled and excluded orders are explicitly labelled. Only the signed-in participant's items and amounts are returned; organisers do not receive other buyers' information in this history. The active Orders list excludes closed carts. Existing payment dashboard behaviour is retained. No environment changes or schema migration required. Apply the patch to the Support Email release. Live deployment not tested.

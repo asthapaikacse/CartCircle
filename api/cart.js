@@ -1,3 +1,4 @@
+import {completedSummary} from "../lib/completed.mjs";
 import {sendSupportMail} from "../lib/support-mail.mjs";
 import {signInOrigin} from '../lib/origin.mjs';
 import {notificationRecipients} from "../lib/settlement.mjs";
@@ -324,7 +325,13 @@ async function main(q, b, user, now) {
         view.expired = true;
       orders.push(view);
     }
+    // Separate private history so active carts cannot crowd completed orders out.
+    const completedRows = await q(
+      "select d,updated from carts where d->>'status'='Closed' and d->'people' ? $1 order by updated desc,id desc limit 101", [u]);
+    const completedOrders = completedRows.slice(0,100).map(({d:o,updated}) => completedSummary(o,u,updated)).filter(Boolean);
     return {
+      completedOrders,
+      completedMore: completedRows.length > 100,
       me: {
         id: u,
         email,

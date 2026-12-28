@@ -375,9 +375,9 @@ function orders() {
     row("<h1>My orders</h1>", btn("Refresh", "refresh", "refresh-cw")) + paymentDashboard(S.orders) +
     '<div class="grid pad">' +
     (S.orders
-      .filter((o) => o.joined)
+      .filter((o) => o.joined && o.status !== "Closed")
       .map(orderCard)
-      .join("") || empty("Orders you join will appear here.")) +
+      .join("") || empty("No active orders. Find closed orders in Account.")) +
     "</div>"
   );
 }
@@ -620,6 +620,12 @@ function reviewQueue(){
     '<div class="entry"><b>'+esc(c.store)+' · '+esc(c.buyer)+'</b><br><small>Order '+esc(c.oid)+'</small><p>'+esc(c.issue)+'</p>'+
     btn("Review dispute","reviewDispute","","alt",String(i))+'</div>').join("");
 }
+function completedHistory(){
+  const history=S.completedOrders||[];
+  return card('<h2>Completed orders</h2><p class="sub">Your private order history · closed orders only</p>'+ 
+    (history.length?history.map(o=>'<details class="entry"><summary><b>'+esc(o.store)+'</b> · '+badge(o.outcome)+'<br><small>'+esc(time(o.closedAt))+' · '+esc(o.role)+'</small></summary><p>Your final share: <b>'+money(o.due,o.currency)+'</b> · Confirmed transfers (net): '+money(o.paid,o.currency)+' · Refunded: '+money(o.refunded,o.currency)+'</p>'+ (o.items.length?o.items.map(l=>row('<span>'+esc(l.label)+' × '+esc(l.qty)+'</span>',money(l.total,o.currency))).join(''):'<small>No retained personal items.</small>')+'</details>').join(''):empty('No completed orders yet.'))+
+    (S.completedMore?'<p class="sub">Showing the latest 100 closed orders.</p>':''));
+}
 function account() {
   return (
     '<h1>Account</h1><div class="grid">' +
@@ -655,7 +661,7 @@ function account() {
           )
           .join(""),
     ) +
-    "</div>"
+    "</div><div class=\"pad\">" + completedHistory() + "</div>"
   );
 }
 function fields(a, v) {
