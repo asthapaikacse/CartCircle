@@ -472,25 +472,3 @@ a {
   opacity: 1;
   line-height: 1.6;
 }
-
-.beta-notice {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 44rem;
-  margin: 1rem auto;
-  padding: 1rem;
-  border: 1px solid #e2c17a;
-  border-radius: 14px;
-  background: #fff6df;
-  color: #493719;
-  font-size: 1rem;
-  line-height: 1.55;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.beta-notice strong {
-  display: block;
-  margin-bottom: .25rem;
-  color: #714000;
-}
-#root:has(> header) + .legal-links .beta-notice { display: none; }
