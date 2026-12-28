@@ -1,0 +1,803 @@
+import {revision} from "../lib/legal.mjs";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { env, local, tx, schema } from "../lib/db.mjs";
+import { change, person } from "../lib/order.mjs";
+import {
+  id,
+  ok,
+  project,
+  code,
+  num,
+  str,
+  fresh,
+  near,
+  distance,
+} from "../lib/core.mjs";
+import * as webpush from "web-push";
+const secret = env.APP_SECRET || (local ? "loopback-test" : "");
+const hash = (s) => createHmac("sha256", secret).update(s).digest("hex");
+const same = (a, b) =>
+  a?.length === b.length &&
+  Buffer.byteLength(a) === b.length &&
+  timingSafeEqual(Buffer.from(a), Buffer.from(b));
+// Cache candidate IDs only. Exact permission and distance checks always run.
+const cache = new Map();
+async function candidates(q, l) {
+  if (!fresh(l)) return [];
+  const cell = Math.floor(l.lat * 100);
+  let item = cache.get(cell);
+  if (!item || item.exp < Date.now()) {
+    const ids = (
+      await q(
+        "select id from circles where lat between $1 and $2 and d->>'policy'!='Hidden'",
+        [cell / 100 - 0.01, cell / 100 + 0.02],
+      )
+    ).map((r) => r.id);
+    if (cache.size >= 100) cache.clear();
+    cache.set(cell, (item = { ids, exp: Date.now() + 10000 }));
+  }
+  return item.ids;
+}
+let init;
+const setup = () =>
+  tx(async (q) => {
+    await q("select pg_advisory_xact_lock(54018)");
+    for (let s of schema.split(";")) if (s.trim()) await q(s);
+  });
+const token = (g, t) =>
+  String(
+    (parseInt(hash(g + ":" + Math.floor(t / 300000)).slice(0, 10), 16) %
+      900000) +
+      100000,
+  );
+const notify = async (q, ids, body) => {
+  if (ids.length)
+    await q(
+      "insert into inbox(uid,body,stamp) select unnest($1::text[]),$2,$3",
+      [ids, body, Date.now()],
+    );
+};
+const locValid = (l) =>
+  l &&
+  Number.isFinite(l.lat) &&
+  Math.abs(l.lat) <= 90 &&
+  Number.isFinite(l.lng) &&
+  Math.abs(l.lng) <= 180 &&
+  Number.isFinite(l.err) &&
+  l.err >= 0 &&
+  l.err <= 900 &&
+  [100, 300, 500, 900].includes(l.radius);
+const band = (d) => [100, 300, 500, 900].find((n) => d <= n);
+const allNear = (list, zone) =>
+  list.every(
+    (l, i) =>
+      fresh(l) &&
+      near(l, zone) &&
+      list.slice(0, i).every((m) => near(l, m, zone.radius)),
+  );
+const peopleLoc = async (q, keys) =>
+  (await q("select id,loc from users where id=any($1::text[])", [keys])).map(
+    (r) => r.loc,
+  );
+async function main(q, b, user, now) {
+  const { id: u, name, profile: f, loc: l, email } = user,
+    a = b.action,
+    keys = Object.keys;
+  const windowFields = () => {
+    if (!b.start && !b.end) return {};
+    let start = num(b.start, now + 172800000, b.until),
+      end = num(b.end, now + 172800000, start + 1);
+    return { start, end };
+  };
+  const save = () => q("update users set profile=$1 where id=$2", [f, u]);
+  const admin = env.REVIEWER_EMAIL === email;
+  if (a === "clearLocation") {
+    await q("update users set loc=null, expires=null where id=$1", [u]);
+    return {};
+  }
+  if (a === "logout") {
+    await q(
+      "update users set epoch=epoch+1,loc=null,profile=profile-'push' where id=$1",
+      [u],
+    );
+    return {};
+  }
+  if (a === "profile") {
+    await q("update users set name=$1 where id=$2", [str(b.name, 35), u]);
+    f.language = str(b.language, 30);
+    f.area = str(b.area, 80, false);
+    await save();
+    return {};
+  }
+  if (a === "push") {
+    let s = b.subscription;
+    if (s) {
+      let url = new URL(s.endpoint);
+      ok(
+        url.protocol === "https:" &&
+          !url.port &&
+          !url.username &&
+          !url.password &&
+          /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com)$/.test(
+            url.hostname,
+          ),
+      );
+      ok(s.keys?.auth && s.keys.p256dh);
+    }
+    f.push = s;
+    await save();
+    return {};
+  }
+  if (a === "block" || a === "mute") {
+    let key = str(b.who);
+    let set = new Set(f[a] || []);
+    set.has(key) ? set.delete(key) : set.add(key);
+    f[a] = [...set];
+    await save();
+    return {};
+  }
+  if (a === "read") {
+    await q("update inbox set seen=true where uid=$1 and not seen", [u]);
+    return {};
+  }
+  if (a === "report") {
+    let ref = str(b.ref, 140),
+      body = str(b.body, 500);
+    await q("insert into cases values($1,$2,$3,$4,null,$5)", [
+      id(),
+      u,
+      ref,
+      body,
+      now,
+    ]);
+    return {};
+  }
+  if (a === "answer") {
+    ok(admin);
+    await q("update cases set answer=$1 where id=$2", [
+      str(b.answer, 500),
+      b.case,
+    ]);
+    return {};
+  }
+  if (a === "export") {
+    return {
+      user: { id: u, name, email, area: f.area, agreement:f.agreement },
+      messages: await q("select * from messages where uid=$1", [u]),
+      orders: (await q("select d from carts where d->'people' ? $1", [u])).map(
+        (r) => project(r.d, u),
+      ),
+      reports: await q("select * from cases where uid=$1", [u]),
+    };
+  }
+  if (a === "deleteAccount") {
+    ok(
+      !(
+        await q(
+          "select 1 from circles where d->'members' ? $1 union all select 1 from carts where d->'people' ? $1 and d->>'status'!='Closed'",
+          [u],
+        )
+      ).length,
+      "Leave your circles and settle all orders first",
+    );
+    await q("delete from messages where uid=$1", [u]);
+    await q("delete from inbox where uid=$1", [u]);
+    await q("delete from users where id=$1", [u]);
+    return {};
+  }
+  if (a === "loc") {
+    let point = b.point;
+    if (b.zone) {
+      let g = (await q("select d from circles where id=$1", [b.zone]))[0]?.d;
+      ok(g && token(g.id, now) === b.pin, "Expired or incorrect zone code");
+      point = { ...g.zone, err: 30, radius: b.radius };
+    }
+    ok(locValid(point), "Location unavailable or too imprecise");
+    await q("update users set loc=$1,expires=$2 where id=$3", [
+      {
+        lat: point.lat,
+        lng: point.lng,
+        radius: point.radius,
+        err: point.err,
+        exp: now + 300000,
+      },
+      now + 300000,
+      u,
+    ]);
+    return {};
+  }
+  if (a === "create") {
+    let zone = { lat: b.lat, lng: b.lng, radius: b.radius, err: 0 };
+    ok(
+      locValid(zone) && fresh(l) && near(l, zone),
+      "Choose a nearby public pickup point",
+    );
+    ok(["Open", "Approval", "Hidden"].includes(b.policy));
+    let currency = str(b.currency, 3).toUpperCase();
+    ok(
+      Intl.supportedValuesOf("currency").includes(currency),
+      "Use a three-letter currency code",
+    );
+    let g = {
+      id: id(),
+      owner: u,
+      name: str(b.name, 60),
+      area: str(b.area),
+      pickup: str(b.pickup, 150),
+      rules: str(b.rules, 400),
+      access: str(b.access, 160),
+      currency,
+      policy: b.policy,
+      zone,
+      tz: str(b.tz),
+      members: { [u]: name },
+      pending: {},
+      banned: {},
+      requests: [],
+    };
+    await q("insert into circles values($1,$2,$3,$4)", [
+      g.id,
+      zone.lat,
+      zone.lng,
+      g,
+    ]);
+    cache.clear();
+    return { gid: g.id };
+  }
+  if (a === "state") {
+    let nearbyIds = await candidates(q, l);
+    let groups = await q(
+      "select d from circles where (id=any($1::text[]) and d->>'policy'!='Hidden') or d->'members' ? $2 or d->>'invite'=$3 limit 150",
+      [nearbyIds, u, b.invite || "-"],
+    );
+    let circles = [],
+      active,
+      locations = new Map();
+    for (let { d: g } of groups) {
+      let member = !!g.members[u],
+        owner = g.owner === u,
+        allowed = fresh(l) && near(l, g.zone),
+        invited = g.invite && b.invite === g.invite && now < g.inviteUntil;
+      if (
+        !member &&
+        (!allowed || g.banned[u] || (g.policy === "Hidden" && !invited))
+      )
+        continue;
+      let item = {
+        id: g.id,
+        name: g.name,
+        area: g.area,
+        policy: g.policy,
+        access: g.access,
+        rules: g.rules,
+        count: keys(g.members).length,
+        currency: g.currency,
+        cap: g.zone.radius,
+        tz: g.tz,
+        member,
+        owner,
+        allowed,
+        pending: !!g.pending[u],
+        band: allowed ? band(distance(l, g.zone) + l.err) : 0,
+      };
+      if (owner)
+        Object.assign(item, {
+          applications: g.pending,
+          invite: g.inviteUntil > now ? g.invite : null,
+          pin: token(g.id, now),
+          banned: g.banned,
+        });
+      if (member && allowed) {
+        let localIds = new Set();
+        for (let x of await q(
+          "select id,loc from users where id=any($1::text[]) and expires>$2",
+          [keys(g.members), now],
+        )) {
+          if (g.id === b.gid) locations.set(x.id, x.loc);
+          if (
+            x.id === u ||
+            (near(x.loc, l, g.zone.radius) && near(x.loc, g.zone))
+          )
+            localIds.add(x.id);
+        }
+        item.members = owner
+          ? g.members
+          : Object.fromEntries(
+              Object.entries(g.members).filter(([i]) => localIds.has(i)),
+            );
+        item.pickup = g.pickup;
+        item.requests = g.requests.filter(
+          (r) =>
+            r.until > now && localIds.has(r.uid) && !f.block?.includes(r.uid),
+        );
+        if (g.id === b.gid) active = g;
+      }
+      circles.push(item);
+    }
+    let rows = await q(
+      "select d from carts where (g=$1 and d->>'status'='Open') or d->'people' ? $2 order by (d->>'status'='Closed'),updated desc limit 100",
+      [active?.id || "", u],
+    );
+    let orders = [];
+    for (let { d: o } of rows) {
+      if (!o.people[u]) {
+        if (o.until <= now || f.block?.includes(o.host) || !active) continue;
+        let ids = keys(o.people);
+        let pts = ids.map((i) => locations.get(i)).filter(Boolean);
+        if (pts.length !== ids.length || !allNear([l, ...pts], active.zone))
+          continue;
+      }
+      let view = project(o, u);
+      if (view.joined && o.until <= now && o.status === "Open")
+        view.expired = true;
+      orders.push(view);
+    }
+    return {
+      me: {
+        id: u,
+        email,
+        name,
+        ...f,
+        push: !!f.push,
+        radius: l?.radius,
+        exp: l?.exp,
+      },
+      local,
+      server: now,
+      circles,
+      orders,
+      admin,
+      pushKey: env.VAPID_PUBLIC_KEY,
+      alerts: await q(
+        "select * from inbox where uid=$1 order by id desc limit 40",
+        [u],
+      ),
+      cases: await q(
+        "select * from cases where uid=$1 or $2::boolean order by stamp desc limit 50",
+        [u, admin],
+      ),
+    };
+  }
+  let g = (
+    await q(
+      "select d from circles where id=$1" +
+        (a === "messages" ? "" : " for update"),
+      [b.gid],
+    )
+  )[0]?.d;
+  ok(g, "Select a community", 404);
+  const owner = g.owner === u,
+    member = !!g.members[u],
+    nearby = fresh(l) && near(l, g.zone);
+  const write = async () => {
+    await q("update circles set d=$1 where id=$2", [g, g.id]);
+    return {};
+  };
+  const localOnly = () =>
+    ok(member && nearby, "Check in near this pickup point first", 403);
+  if (a === "join") {
+    ok(nearby && !member && !g.banned[u], "Membership unavailable");
+    if (
+      g.policy === "Open" ||
+      (g.invite && g.invite === b.invite && g.inviteUntil > now)
+    )
+      g.members[u] = name;
+    else {
+      ok(g.policy === "Approval");
+      g.pending[u] = name;
+      await notify(q, [g.owner], "New request to join " + g.name);
+    }
+    return write();
+  }
+  if (a === "leave") {
+    ok(member, "Membership required");
+    if (owner) {
+      ok(keys(g.members).length === 1, "Transfer ownership before leaving");
+      g.policy = "Hidden";
+      g.owner = "";
+      delete g.invite;
+    }
+    delete g.members[u];
+    return write();
+  }
+  if (
+    [
+      "invite",
+      "revoke",
+      "accept",
+      "decline",
+      "suspend",
+      "transfer",
+      "removePost",
+      "restore",
+    ].includes(a)
+  ) {
+    ok(owner, "Admin only", 403);
+    let w = b.who;
+    if (a === "invite") {
+      g.invite = id();
+      g.inviteUntil = now + 86400000;
+    }
+    if (a === "revoke") delete g.invite;
+    if (a === "accept" || a === "decline") {
+      ok(g.pending[w]);
+      if (a === "accept") g.members[w] = g.pending[w];
+      delete g.pending[w];
+    }
+    if (a === "transfer") {
+      ok(g.members[w]);
+      g.owner = w;
+    }
+    if (a === "suspend") {
+      ok(w !== u && g.members[w]);
+      g.banned[w] = str(b.reason, 200);
+      delete g.members[w];
+      await notify(q, [w], "Suspension from " + g.name + ": " + g.banned[w]);
+    }
+    if (a === "restore") delete g.banned[w];
+    if (a === "removePost")
+      await q("delete from messages where room=$1 and id=$2", [g.id, b.mid]);
+    return write();
+  }
+  if (a === "request" || a === "removeRequest") {
+    localOnly();
+    g.requests = g.requests.filter((r) => r.until > now);
+    if (a === "request") {
+      ok(g.requests.length < 100, "Request board full");
+      g.requests.push({
+        uid: u,
+        id: id(),
+        name,
+        label: str(b.label, 160),
+        store: str(b.store),
+        max: num(b.max),
+        until: num(b.until, now + 86400000, now),
+        slot: str(b.slot),
+        ...windowFields(),
+        alert: true,
+      });
+    } else
+      g.requests = g.requests.filter(
+        (r) => r.id !== b.rid || (!owner && r.uid !== u),
+      );
+    return write();
+  }
+  if (a === "newOrder") {
+    localOnly();
+    ok(
+      !(
+        await q(
+          "select 1 from carts where d->>'host'=$1 and d->>'status'='Placing' and (d->>'placeBy')::bigint<$2",
+          [u, now],
+        )
+      ).length,
+      "Resolve your overdue checkout first",
+    );
+    let o = {
+      id: id(),
+      gid: g.id,
+      host: u,
+      hostName: name,
+      store: str(b.store),
+      target: num(b.target),
+      limit: num(b.limit, 30, 2),
+      slot: str(b.slot),
+      ...windowFields(),
+      until: num(b.until, now + 86400000, now),
+      pickup: g.pickup,
+      access: g.access,
+      currency: g.currency,
+      status: "Open",
+      people: { [u]: person(name) },
+      lines: [],
+      rev: 0,
+      history: [],
+    };
+    await q("insert into carts values($1,$2,$3,$4)", [o.id, g.id, o, now]);
+    for (let r of g.requests.filter(
+      (r) =>
+        r.alert &&
+        r.uid !== u &&
+        r.until >= o.until &&
+        (!r.start || !o.start || (r.start < o.end && r.end > o.start)) &&
+        r.store.toLowerCase() === o.store.toLowerCase(),
+    )) {
+      let [other] = await peopleLoc(q, [r.uid]);
+      if (allNear([l, other], g.zone)) {
+        await notify(
+          q,
+          [r.uid],
+          "A matching " + o.store + " order opened in " + g.name,
+        );
+        r.alert = false;
+      }
+    }
+    await write();
+    return { oid: o.id };
+  }
+  let o = b.oid
+    ? (await q("select d from carts where g=$1 and id=$2", [g.id, b.oid]))[0]?.d
+    : null;
+  if (b.oid) ok(o, "Order unavailable");
+  if (a === "messages" || a === "send") {
+    if (o) ok(o.people[u] && !o.people[u].removed);
+    else localOnly();
+    const room = o?.id || g.id;
+    let visible = o
+      ? keys(o.people)
+      : (
+          await q(
+            "select id,loc from users where id=any($1::text[]) and expires>$2",
+            [keys(g.members), now],
+          )
+        )
+          .filter((x) => near(x.loc, l, g.zone.radius) && near(x.loc, g.zone))
+          .map((x) => x.id);
+    visible.push(u);
+    if (a === "messages")
+      return {
+        messages: (
+          await q(
+            "select * from messages where room=$1 and id<$2 and uid=any($3::text[]) order by id desc limit 30",
+            [room, b.before || "9223372036854775807", visible],
+          )
+        )
+          .reverse()
+          .filter((m) => !f.block?.includes(m.uid)),
+      };
+    let body = str(b.body, 700);
+    await q(
+      "insert into messages(room,uid,name,body,stamp,reply) values($1,$2,$3,$4,$5,$6)",
+      [room, u, name, body, now, str(b.reply, 100, false)],
+    );
+    let targets = visible.filter((i) => i !== u);
+    await q(
+      "insert into inbox(uid,body,stamp) select id,$1,$2 from users where id=any($3::text[]) and not(coalesce(profile->'mute','[]') ? $4 or coalesce(profile->'block','[]') ? $5)",
+      ["New message in " + (o?.store || g.name), now, targets, room, u],
+    );
+    return {};
+  }
+  ok(o);
+  if (a === "joinOrder") {
+    ok(!f.block?.includes(o.host) && keys(o.people).every(i=>g.members[i]),"Order membership changed");
+    if (o.start)
+      ok(
+        Number.isSafeInteger(b.availableFrom) &&
+          Number.isSafeInteger(b.availableTo) &&
+          b.availableFrom < b.availableTo &&
+          b.availableFrom < o.end &&
+          b.availableTo > o.start,
+        "Your pickup window does not overlap this order",
+      );
+  }
+  if (a === "joinOrder" || a === "lock") {
+    localOnly();
+    let ids = keys(o.people).filter(
+      (i) =>
+        !o.people[i].removed &&
+        i !== u &&
+        (a !== "lock" || o.lines.some((l) => l.uid === i)),
+    );
+    ok(ids.every(i=>g.members[i]),"A participant left or was suspended. Resolve membership first.");
+    let pts = await peopleLoc(q, ids);
+    ok(
+      pts.length === ids.length && allNear([l, ...pts], g.zone),
+      "Everyone must refresh check-in within the selected radius",
+    );
+  }
+  if (["item", "remove"].includes(a)) localOnly();
+  change(o, b, u, name, now);
+  if (a === "joinOrder" && o.start) {
+    o.people[u].from = b.availableFrom;
+    o.people[u].to = b.availableTo;
+  }
+  if (a === "issue")
+    await q("insert into cases values($1,$2,$3,$4,null,$5)", [
+      id(),
+      u,
+      o.id,
+      str(b.body, 400),
+      now,
+    ]);
+  await q("update carts set d=$1,updated=$2 where id=$3", [o, now, o.id]);
+  if (!["item", "remove"].includes(a))
+    await notify(
+      q,
+      keys(o.people).filter((i) => i !== u),
+      o.store +
+        " · " +
+        o.status +
+        " · " +
+        a.replace(/[A-Z]/g, (x) => " " + x.toLowerCase()),
+    );
+  return {};
+}
+async function limit(k, max, sec, now) {
+  const end = (Math.floor(now / (sec * 1000)) + 1) * sec * 1000;
+  const n = await tx(
+    async (q) =>
+      (
+        await q(
+          "insert into limits values($1,1,$2) on conflict(k) do update set n=limits.n+1 returning n",
+          [hash(k + ":" + end), end],
+        )
+      )[0].n,
+  );
+  ok(
+    n <= max,
+    "Please retry in " + Math.ceil((end - now) / 1000) + " seconds",
+    429,
+  );
+}
+async function handler(req, res) {
+  const now = Date.now();
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("Content-Type", "application/json");
+  ok(
+    req.method === "POST" &&
+      req.headers["x-cartcircle"] === "1" &&
+      req.headers.origin ===
+        (local ? "http://" : "https://") + req.headers.host,
+    "Invalid origin",
+    403,
+  );
+  if (!init)
+    init = setup().catch((e) => {
+      init = null;
+      throw e;
+    });
+  await init;
+  const b = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+  ok(b && JSON.stringify(b).length < 32000);
+  let a = str(b.action, 30);
+  if (b.who)
+    ok(typeof b.who === "string" && !Object.hasOwn(Object.prototype, b.who));
+  if (b.line) ok(typeof b.line === "string");
+  if (b.invite) ok(typeof b.invite === "string");
+  if (Math.random() < 0.03)
+    await tx(async (q) => {
+      for (let table of ["limits", "otp", "attempts"])
+        await q("delete from " + table + " where expires<$1", [now]);
+      await q("update users set loc=null,expires=null where expires<$1", [now]);
+    });
+  if (a === "login" || a === "verify") {
+    ok(b.terms===revision && b.privacy===revision, "Review the current terms and privacy notice before continuing.");
+    let email = str(b.email, 200).toLowerCase();
+    ok(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), "Enter a valid email");
+    await limit(
+      "ip" + (req.headers["x-vercel-forwarded-for"] || "local"),
+      500,
+      900,
+      now,
+    );
+    if (a === "login") {
+      await limit("mail" + email, 3, 900, now);
+      const pin = code();
+      await tx((q) =>
+        q(
+          "insert into otp values($1,$2,$3,0) on conflict(email) do update set hash=excluded.hash,expires=excluded.expires,tries=0",
+          [email, hash(email + pin), now + 600000],
+        ),
+      );
+      if (local) return { pin };
+      ok(env.RESEND_API_KEY && env.MAIL_FROM, "Configure email delivery", 503);
+      let r = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + env.RESEND_API_KEY,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          from: env.MAIL_FROM,
+          to: [email],
+          subject: "CartCircle sign-in code",
+          text: "Your code is " + pin + ". It expires in 10 minutes.",
+        }),
+      });
+      ok(r.ok, "Email delivery failed. Check verified sender.", 502);
+      return {};
+    }
+    let user = await tx(async (q) => {
+      let t = (
+        await q(
+          "update otp set tries=tries+1 where email=$1 and expires>$2 and tries<5 returning hash",
+          [email, now],
+        )
+      )[0];
+      if (!t || !same(t.hash, hash(email + b.pin))) return null;
+      await q("delete from otp where email=$1", [email]);
+      return (
+        await q(
+          "insert into users(id,email,name,profile) values($1,$2,$3,$4) on conflict(email) do update set profile=users.profile || excluded.profile returning id,epoch",
+          [id(), email, str(b.name, 35), {agreement:{revision,acceptedAt:now,adultDeclared:true}}],
+        )
+      )[0];
+    });
+    ok(user, "Invalid or expired code", 401);
+    let s = [user.id, user.epoch, now + 604800000].join(".");
+    res.setHeader(
+      "Set-Cookie",
+      "cc=" +
+        s +
+        "." +
+        hash(revision+s) +
+        "; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800" +
+        (local ? "" : "; Secure"),
+    );
+    return {};
+  }
+  let [uid, epoch, exp, sig] = (
+    req.headers.cookie?.match(/(?:^|; )cc=([^;]+)/)?.[1] || ""
+  ).split(".");
+  ok(
+    exp > now && same(sig, hash(revision+[uid, epoch, exp].join("."))),
+    "Sign in again",
+    401,
+  );
+  let [type, max, period] =
+    a === "send"
+      ? ["chat" + (b.oid || b.gid), 20, 60]
+      : a === "newOrder"
+        ? ["order", 5, 3600]
+        : ["state", "messages"].includes(a)
+          ? ["read", 60, 60]
+          : a === "collect" || a === "loc"
+            ? [a, 10, 60]
+            : ["write", 30, 60];
+  await limit(type + uid, max, period, now);
+  let out = await tx(async (q) => {
+    const user = (
+      await q(
+        "select * from users where id=$1 and epoch=$2" +
+          (type === "read" ? "" : " for update"),
+        [uid, epoch],
+      )
+    )[0];
+    ok(user, "Sign in again", 401);
+    if (type !== "read")
+      ok(
+        (
+          await q(
+            "insert into attempts values($1,$2) on conflict do nothing returning k",
+            [uid + str(b.key, 60), now + 86400000],
+          )
+        ).length,
+        "Already processed. Refresh.",
+        409,
+      );
+    return main(q, b, user, now);
+  });
+  if (env.VAPID_PRIVATE_KEY && a === "state" && Math.random() < 0.15) {
+    const jobs = await tx((q) =>
+      q(
+        "update inbox set pushed=true where id in (select i.id from inbox i join users u on u.id=i.uid where not i.pushed and not i.seen and u.profile->>'push' is not null order by i.id limit 5 for update of i skip locked) returning uid,(select profile->'push' from users where id=inbox.uid) as sub",
+      ),
+    );
+    await Promise.allSettled(
+      jobs.map((j) =>
+        webpush.sendNotification(j.sub, "CartCircle has an update", {
+          timeout: 2000,
+          vapidDetails: {
+            subject: env.VAPID_SUBJECT,
+            publicKey: env.VAPID_PUBLIC_KEY,
+            privateKey: env.VAPID_PRIVATE_KEY,
+          },
+        }),
+      ),
+    );
+  }
+  return out;
+}
+export default async (req, res) => {
+  try {
+    res.end(JSON.stringify(await handler(req, res)));
+  } catch (e) {
+    if (local && !e.status) console.error(e);
+    res.statusCode = e.status || 500;
+    res.end(
+      JSON.stringify({
+        error: e.status ? e.message : "Request failed. Refresh and try again.",
+      }),
+    );
+  }
+};

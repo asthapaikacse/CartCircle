@@ -1,0 +1,155 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { near, divide, id } from "../lib/core.mjs";
+import {revision} from "../lib/legal.mjs";
+import { PGlite } from "@electric-sql/pglite";
+test("radius and uncertainty", () => {
+  const x = { lat: 0, lng: 0, radius: 900, err: 5 };
+  assert(near(x, { ...x, lat: 0.007 }));
+  assert(!near(x, { ...x, lat: 0.009 }));
+  assert(!near(x, { ...x, lat: 0.005, radius: 300 }));
+  assert(!near(x, { ...x, lat: 0.008, err: 50 }));
+});
+test("exact split", () => {
+  assert.deepEqual(divide(10, [1, 1, 1]), [4, 3, 3]);
+  assert.deepEqual(divide(101, [10, 20]), [34, 67]);
+});
+test("three accounts, one out of range, settlement and pickup", async () => {
+  process.env.LOCAL = "1";
+  global.localDb = new PGlite();
+  const api = (await import("../api/cart.js")).default;
+  let gid = "",
+    oid = "",
+    rev = 0;
+  async function user(name, lat = 30) {
+    let cookie = "",
+      email = name + "@example.org";
+    const req = async (action, b = {}, fail = false) => {
+      let body = { key: id(), action, gid, oid, rev, ...b };
+      let r = await new Promise((resolve) =>
+        api(
+          {
+            body,
+            method: "POST",
+            headers: {
+              cookie,
+              host: "localhost",
+              origin: "http://localhost",
+              "x-cartcircle": "1",
+            },
+          },
+          {
+            setHeader(k, v) {
+              if (k === "Set-Cookie") cookie = v;
+            },
+            end(t) {
+              resolve(JSON.parse(t));
+            },
+          },
+        ),
+      );
+      if (fail) assert(r.error, action);
+      else assert(!r.error, action + " " + r.error);
+      return r;
+    };
+    const agreement={terms:revision,privacy:revision}
+    await req("login",{email},true)
+    let { pin } = await req("login", { email,...agreement });
+    await req("verify",{name,email,pin,terms:"old",privacy:revision},true)
+    await req("verify", { name, email, pin,...agreement });
+    assert.equal((await req("export")).user.agreement.revision,revision)
+    await req("loc", { point: { lat, lng: 75, radius: 300, err: 8 } });
+    return req;
+  }
+  let h = await user("Host"),
+    m = await user("Buyer"),
+    far = await user("Far", 30.02);
+  gid = (
+    await h("create", {
+      lat: 30,
+      lng: 75,
+      radius: 300,
+      name: "Green Park",
+      area: "India",
+      pickup: "Gate",
+      rules: "Be kind",
+      access: "Open",
+      currency: "INR",
+      tz: "Asia/Kolkata",
+      policy: "Open",
+    })
+  ).gid;
+  assert.equal((await far("state")).circles.length, 0);
+  await far("join", {}, true);
+  await m("clearLocation")
+  assert.equal((await m("state")).circles.length,0)
+  await m("join",{},true)
+  await m("loc",{point:{lat:30,lng:75,radius:300,err:8}})
+  await m("join");
+  let who = (await m("state")).me.id;
+  await m("send", { body: "Hi" });
+  assert.equal((await h("messages")).messages.length, 1);
+  await m("request", {
+    store: "Market",
+    max: 2400,
+    label: "Milk",
+    until: Date.now() + 600000,
+    slot: "7pm",
+  });
+  oid = (
+    await h("newOrder", {
+      store: "Market",
+      until: Date.now() + 400000,
+      target: 20000,
+      limit: 5,
+      slot: "7pm",
+    })
+  ).oid;
+  assert.equal((await m("state")).orders.length, 1);
+  const move = async (f, a, d = {}) => {
+    await f(a, d);
+    rev++;
+  };
+  await move(m, "joinOrder");
+  await move(m, "item", { label: "Milk", total: 2000, qty: 1, max: 2500 });
+  await move(h, "item", {
+    label: "Groceries",
+    total: 18000,
+    qty: 1,
+    max: 19000,
+  });
+  await move(h, "lock");
+  let o = (await h("state")).orders[0];
+  await move(h, "quote", {
+    prices: Object.fromEntries(o.lines.map((l) => [l.id, l.total])),
+    fees: 600,
+    discount: 0,
+    bill: 20600,
+    pay: "Host",
+    minutes: 10,
+  });
+  await move(h, "approve");
+  await move(m, "approve");
+  await move(m, "sent", { reference: "bank" });
+  await h("claim", {}, true);
+  await move(h, "received", { who });
+  await move(h, "claim");
+  await move(h, "placed", { eta: "7pm", reference: "123", receipt: "2 items" });
+  await move(h, "arrive");
+  let code = (await m("state")).orders[0].people[who].code;
+  assert.equal((await h("state")).orders[0].people[who].code, undefined);
+  await move(h, "collect", { code, who });
+  let own = (await h("state")).me.id;
+  await move(h, "collect", {
+    who: own,
+    code: (await h("state")).orders[0].people[own].code,
+  });
+  await move(h, "credit", { who, amount: 100 });
+  await move(h, "creditReceived", { who });
+  await move(h, "refund", { who });
+  await h("close", {}, true);
+  await move(m, "refundOk");
+  await move(h, "close");
+  assert.equal((await m("state")).orders[0].status, "Closed");
+  await global.localDb.close();
+});
