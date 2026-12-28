@@ -1,3 +1,4 @@
+import {sendSupportMail} from "../lib/support-mail.mjs";
 import {signInOrigin} from '../lib/origin.mjs';
 import {notificationRecipients} from "../lib/settlement.mjs";
 import {beginGoogle,readGoogle,googleIdentity} from "../lib/google.mjs";
@@ -143,14 +144,11 @@ async function main(q, b, user, now) {
   if (a === "report") {
     let ref = str(b.ref, 140),
       body = str(b.body, 500);
-    await q("insert into cases values($1,$2,$3,$4,null,$5)", [
-      id(),
-      u,
-      ref,
-      body,
-      now,
-    ]);
-    return {};
+    const category = ref === "General" ? (b.category || "General query or doubt") : null;
+    if (category) ok(["General query or doubt", "Technical bug report"].includes(category), "Invalid support category");
+    const ticketId = id();
+    await q("insert into cases values($1,$2,$3,$4,null,$5)", [ticketId,u,category || ref,body,now]);
+    return {ticketId, ...(category ? {supportMail: {id:ticketId,category,name,email,body,stamp:now}} : {})};
   }
   if (a === "answer") {
     ok(admin);
@@ -869,6 +867,13 @@ async function handler(req, res) {
       );
     return main(q, b, user, Date.now());
   });
+  // Send only after the report transaction commits. Never return the private mail payload.
+  if (out.supportMail) {
+    const ticket = out.supportMail;
+    delete out.supportMail;
+    out.emailStatus = local ? "demo" : await sendSupportMail(ticket, env);
+    if (out.emailStatus !== "accepted" && !local) console.warn("Support email not accepted", ticket.id, out.emailStatus);
+  }
   if(["logout","deleteAccount"].includes(a))res.setHeader("Set-Cookie","cc=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"+(local?"":"; Secure"));
   if (env.VAPID_PRIVATE_KEY && a === "state" && Math.random() < 0.15) {
     const jobs = await tx((q) =>

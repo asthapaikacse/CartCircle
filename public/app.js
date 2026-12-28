@@ -756,6 +756,7 @@ function fields(a, v) {
     case "answer":
       return field("answer", "Private response");
     case "report":
+      return (v === "General" ? select("category", "Report type", ["General query or doubt", "Technical bug report"]) + '<p class="sub">Your report and account email are shared privately with support.</p>' : "") + '<label>Description<textarea name="body" required maxlength="500" rows="5"></textarea></label><p class="sub">Do not include passwords, OTPs or private payment details.</p>';
     case "issue":
       return field("body", "Describe the issue. Omit private payment details.");
   }
@@ -1154,6 +1155,7 @@ async function run(a, v = "", d = null) {
   await refresh();
   if (a === "create" && d.anchor && !r.anchored) toast("Circle created. GPS was too imprecise, so its distance is unverified.");
   if(a==="startTransfer" && O?.people[M.id]?.attempt)showPayment(O);
+  if(a==="report")toast(r.emailStatus === "accepted" ? "Report saved. Email accepted by provider." : r.emailStatus === "demo" ? "Demo report saved; no email sent." : r.emailStatus ? "Report saved. Email unavailable; support can review it in Account." : "Report saved.");
   if(a==="issue")toast("Dispute recorded. Check Account for the reviewer’s response.");
   if(a==="sent")toast("Payment reported. Waiting for the organiser to confirm.");
   if(a==="refund")toast("Refund recorded. Waiting for the buyer to confirm.");
