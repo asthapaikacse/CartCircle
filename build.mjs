@@ -26,7 +26,7 @@ for(const [slug,title] of [['privacy','Privacy policy'],['terms','Terms of use']
 const body=await readFile('legal/'+slug+'.html','utf8')
 await writeFile('public/'+slug+'.html',`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · GateBasket</title><link rel="stylesheet" href="/style.css"></head>
 <body><main class="legal"><a href="/">GateBasket home</a> &nbsp; / &nbsp; <a href="/privacy.html">Privacy</a> &nbsp; / &nbsp; <a href="/terms.html">Terms</a>
-<h1>${title}</h1><p class="sub">Updated 28 December 2026 · Version ${revision}</p>
+<h1>${title}</h1><p class="sub">Updated 29 December 2026 · Version ${revision}</p>
 <section class="card"><strong>Operator: ${operator}</strong><br>${contact}</section>
 ${body}<hr><p>Questions or concerns? ${contact}</p></main></body></html>`)
 }

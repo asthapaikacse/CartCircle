@@ -159,7 +159,7 @@ function applySelection(){
   if(room && !oid && (!G?.allowed || G.id!==room)){room="";page="Home"}
 }
 function editing(){
-  return dlg.open || !!document.querySelector("input:focus,textarea:focus,select:focus,button:active") ||
+  return dlg.open || !!document.querySelector("details[open]") || !!document.querySelector("input:focus,textarea:focus,select:focus,button:active") ||
     !!document.querySelector('[name="body"]')?.value || !!reply ||
     (page==="Circles" && ($('[name="query"]')?.value??filter)!==filter);
 }
@@ -217,7 +217,7 @@ function patchThread(batch,mode="poll"){
 async function refresh(quiet=false,signal){
   const ticket=generation,requested=room;
   const [data,batch]=await Promise.all([
-    api("state",{},signal), requested ? api("messages",messageQuery(),signal).catch(e=>{
+    api("state",page==="Payments"?{payments:true,historyPage}: {},signal), requested ? api("messages",messageQuery(),signal).catch(e=>{
       if([403,404].includes(e.status))return {denied:e.message};
       throw e;
     }):null
@@ -269,12 +269,12 @@ function render() {
         p,
         "nav",
         ["house", "users", "shopping-bag", "messages-square", "circle-user"][i],
-        p === page ? "alt" : "plain",
+        (p === page || (p==="Orders" && page==="Payments")) ? "alt" : "plain",
         p,
       ),
     )
     .join("");
-  root.innerHTML = `<header><div class="bar">${brand}<nav>${nav}</nav><div class="actions">${check()}${btn(String(S.alerts.filter((x) => !x.seen).length || ""), "alerts", "bell", "plain")}</div></div></header><main>${room ? chat() : O ? detail() : page === "Home" ? home() : page === "Circles" ? circles() : page === "Orders" ? orders() : account()}</main>`;
+  root.innerHTML = `<header><div class="bar">${brand}<nav>${nav}</nav><div class="actions">${check()}${btn(String(S.alerts.filter((x) => !x.seen).length || ""), "alerts", "bell", "plain")}</div></div></header><main>${room ? chat() : O ? detail() : page === "Home" ? home() : page === "Circles" ? circles() : page === "Orders" ? orders() : page==="Payments" ? requestView() : account()}</main>`;
   icons();
   if ($(".chat")) $(".chat").scrollTop = $(".chat").scrollHeight;
 }
@@ -352,6 +352,9 @@ function showPayment(o){
   setTimeout(expire,Math.min(1000,o.deadline-now()));
  };
  expire();
+ drawQR(canvas,uri);
+}
+function drawQR(canvas,uri){
  try{
   const grid=window.cartQR(uri);
   canvas.width=canvas.height=(grid.length+8)*8;
@@ -370,9 +373,110 @@ function paymentActions(o,p){
  actions(btn("I sent "+money(p.due-p.paid),"sent"));
 }
 
+let historyPage=0,peerFilter="All";
+function requestView(){
+ const data=S.payments;
+ const head=row(actions(btn("Orders","nav","arrow-left","plain","Orders"),"<h1>Payments</h1>"),actions(btn("Refresh","refresh","refresh-cw"),btn("Request money","peerNew","plus","")));
+ if(!data)return head+empty("Loading requests…");
+ const {active,past,more}=data;
+ const sum=(predicate)=>money(active.filter(predicate).reduce((n,r)=>n+r.amount,0),"INR");
+ const owes=r=>r.payer===M.id;
+ const due=r=>r.status==="Accepted";
+ const pending=r=>r.status==="Requested";
+ const review=r=>!due(r)&&!pending(r);
+ const groups={"All":()=>true,"You owe":owes,"Owed to you":r=>!owes(r),"To review":r=>pending(r)||review(r),"History":()=>false};
+ const tile=(name,total,sub)=>'<div><small>'+name+'</small><strong>'+total+'</strong><small>'+sub+'</small></div>';
+ const summary='<div class="balance-strip">'+tile("You owe",sum(r=>due(r)&&owes(r)),"Ready to pay")+tile("Owed to you",sum(r=>due(r)&&!owes(r)),"Accepted requests")+tile("In progress",sum(review),"Awaiting a bank check")+'</div>';
+ const history=peerFilter==="History";
+ const rows=history?past:active.filter(groups[peerFilter]);
+ return head+'<p>Private requests between circle members. Shared cart payments stay in Orders.</p>'+summary+
+ '<p class="sub">Only accepted requests count towards balances. Transfers are confirmed manually.</p>'+
+ actions(...Object.keys(groups).map(k=>btn(k,"peerFilter","",peerFilter===k?"":"alt",k)))+
+ '<div class="pad">'+(rows.map(requestCard).join("")||empty(history?"No past requests yet.":"No matching requests."))+'</div>'+
+ (history?actions(historyPage?btn("Newer","peerPage","","alt",historyPage-1):"",more?btn("Older","peerPage","","alt",historyPage+1):""):"");
+}
+function requestCard(r){
+ const payer=r.payer===M.id;
+ const action=(label,step,style="alt")=>btn(label,"peerStep","",style,r.id+":"+step);
+ const primary=(label,step)=>action(label,step,"");
+ let buttons="",note="";
+ switch(r.status){
+ case "Requested":
+  buttons=payer?primary("Accept","accept")+action("Decline","decline"):action("Cancel request","cancel");
+  note=payer?"Accept only if you recognise this expense. No money moves on acceptance.":"Waiting for the other member to accept.";break;
+ case "Accepted":
+  buttons=payer?primary("Payment options","begin"):action("Cancel request","cancel");
+  note=payer?"Verify the recipient in your UPI app.":"Waiting for payment.";break;
+ case "In progress":
+  buttons=payer?primary("Enter bank reference","submit")+action("View same QR","qr")+action("No debit","reset"):"";
+  note="If the transfer is pending, wait. Do not pay twice.";break;
+ case "Checking":
+  buttons=payer?"":primary("Received","received")+action("Not found","missing");
+  note=payer?"Waiting for the receiver to check their bank.":"Match the credit, amount and reference in your bank statement.";break;
+ case "Not found":
+  buttons=payer?action("Correct reference","submit")+action("Failed or reversed","reversed"):primary("Received","received");
+  note="Credit not found. Check the bank reference together. Do not send again.";break;
+ case "Reversal reported":
+  buttons=payer?"":primary("Received","received")+action("Confirm no credit","reopen");
+  note="The payer reported a failed or reversed payment. Both parties must check before retrying.";break;
+ }
+ if(now()-r.lastReminder>=86400000 && ((!payer && ["Requested","Accepted"].includes(r.status))||(payer && r.status==="Checking")))buttons+=action("Remind","remind");
+ const other=payer?r.receiverName:r.payerName;
+ return card(row('<h2>'+esc(other)+'</h2>',badge(r.status,r.status!=="Received"))+
+ '<small>'+esc(r.circle)+' · '+(payer?"To ":"From ")+esc(other)+' · '+time(r.events[0].at)+'</small>'+
+ row('<b>'+esc(r.reason)+'</b>','<strong class="peer-money">'+money(r.amount,"INR")+'</strong>')+
+ (r.reference?'<p>Bank reference · <b>'+esc(r.reference)+'</b></p>':'')+
+ (note?'<p class="sub">'+note+'</p>':'')+actions(buttons)+
+ '<details class="entry"><summary>Activity · '+r.events.length+'</summary><small>Request '+esc(r.id)+'</small>'+
+ r.events.slice().reverse().map(e=>'<p>'+esc(e.event)+' · '+esc(e.by)+(e.reference?' · '+esc(e.reference):'')+'<br><small>'+esc(new Date(e.at).toLocaleString())+'</small></p>').join("")+'</details>');
+}
+function peerQR(r){
+ modal("Pay "+money(r.amount,"INR"),'<b>'+esc(r.receiverName)+'</b><p>'+esc(r.upi)+'</p><canvas class="payqr" aria-label="UPI payment QR"></canvas>'+
+ actions(btn("Copy UPI ID","peerCopy","","",r.id))+
+ '<p>Check the payee and amount in your payment app. Use either the QR or the ID once. Enter a PIN only in your UPI app.</p><p>After a successful transfer, close this window and enter the bank reference.</p><div class="error"></div>');
+ drawQR(dlg.querySelector("canvas"),upiLink({upi:r.upi,pay:r.receiverName},{amount:r.amount,id:r.attempt}));
+}
+async function peerAction(a,v,d){
+ if(a==="peerOpen"){page="Payments";historyPage=0;peerFilter="All";await refresh();window.scrollTo(0,0);return;}
+ if(a==="peerFilter"){peerFilter=v;historyPage=0;if(v==="History")await refresh();else render();return;}
+ if(a==="peerPage"){historyPage=Number(v);return refresh();}
+ if(a==="peerNew"){
+  const opts=S.circles.filter(g=>g.member&&g.currency==="INR").flatMap(g=>Object.entries(g.members).filter(([i])=>i!==M.id&&!M.block?.includes(i)).map(([i,name])=>'<option value="'+esc(g.id+":"+i)+'">'+esc(g.name+" · "+name+" · "+i.slice(0,6))+'</option>'));
+  if(!opts.length)return toast("Join an INR circle with another member first.");
+  return modal("Request money",form("peerCreate",'<label>Who owes you?<select name="recipient" required><option value="">Choose a circle member</option>'+opts.join("")+'</select></label>'+
+   field("rupees","Amount (₹)","","number",true,'min="0.01" max="1000000" step="0.01"')+
+   field("reason","What was this for?","","text",true,'maxlength="140"')+
+   field("upi","Your receiving UPI ID","","text",true,'maxlength="100"')+
+   '<p>This member will see your UPI ID. This is an in-app notice only. Leave out expenses already covered by a cart.</p>',"Send request"));
+ }
+ if(a==="peerCreate"){
+  const [circle,who]=d.recipient.split(":");
+  await api(a,{gid:circle,who,rupees:d.rupees,reason:d.reason,upi:d.upi});
+  dlg.close();peerFilter="All";historyPage=0;await refresh();return toast("Request sent.");
+ }
+ const [key,step]=v.split(":");
+ const r=S.payments.active.find(x=>x.id===key);
+ if(!r)return toast("Refresh to check this request.");
+ if(a==="peerCopy"){await navigator.clipboard.writeText(r.upi);return toast("UPI ID copied.");}
+ if(step==="qr"){if(confirm("Only reopen if you have not paid and no transfer is pending."))peerQR(r);return;}
+ if(step==="submit"&&!d)return modal("Bank reference",form("peerStep",'<p>'+esc(r.receiverName)+' · '+money(r.amount,"INR")+'</p>'+field("reference","Transaction reference from your bank","","text",true,'maxlength="40" minlength="6"')+'<p>Report only a successful transfer. Never enter an OTP or PIN.</p>',"Send for confirmation",v));
+ const checks={accept:"Accept this amount and reason?",decline:"Decline this request?",cancel:"Cancel this request?",begin:"Open payment instructions? Check you have no pending or successful payment for this expense.",received:"Have you verified the matching credit in your bank statement? This closes the request.",missing:"Have you checked your bank and found no matching credit?",reset:"Has your bank confirmed there is no debit or pending payment?",reversed:"Has your bank confirmed failure or reversal with no pending debit?",reopen:"Have you confirmed the payment failed or reversed and there is no credit or pending transfer? This allows a new attempt."};
+ if(checks[step]&&!confirm(checks[step]))return;
+ await api("peerUpdate",{requestId:key,requestRev:r.rev,step,checked:!!checks[step],reference:d?.reference});
+ dlg.close();historyPage=0;
+ if(["decline","cancel","received"].includes(step))peerFilter="History";
+ else if(peerFilter==="To review")peerFilter="All";
+ await refresh();
+ if(step==="begin"){
+  const current=S.payments.active.find(x=>x.id===key);
+  if(current?.status==="In progress")return peerQR(current);
+ }
+ toast(step==="remind"?"Reminder sent.":"Request updated.");
+}
+
 function orders() {
   return (
-    row("<h1>My orders</h1>", btn("Refresh", "refresh", "refresh-cw")) + paymentDashboard(S.orders) +
+    row("<h1>My orders</h1>", actions(btn("Payments","peerOpen","wallet",""),btn("Refresh", "refresh", "refresh-cw"))) + paymentDashboard(S.orders) +
     '<div class="grid pad">' +
     (S.orders
       .filter((o) => o.joined && o.status !== "Closed")
@@ -768,6 +872,7 @@ function fields(a, v) {
   }
 }
 async function run(a, v = "", d = null) {
+  if(a.startsWith("peer"))return peerAction(a,v,d);
   if(a==="reviewDispute"){
     const c=S.reviews[Number(v)];
     if(!c)return toast("Refresh the review queue.");

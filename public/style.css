@@ -481,3 +481,10 @@ a {
 .payqr:not([hidden]){width:min(100%,320px);height:auto;display:block;margin:12px auto;image-rendering:pixelated}
 .ledger .entry{overflow-wrap:anywhere}
 .chat { overflow-anchor: none; }
+.balance-strip {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}
+.balance-strip div {padding:18px;border-radius:16px;background:#103f34;color:white;overflow-wrap:anywhere}
+.balance-strip div:nth-child(2){background:#d8f593;color:#103f34}
+.balance-strip div:last-child{background:#e6eee8;color:#103f34}
+.balance-strip small{color:inherit;display:block}
+.balance-strip strong,.peer-money{font-size:clamp(19px,3vw,27px);font-variant-numeric:tabular-nums}
+@media(max-width:600px){.balance-strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.balance-strip div{padding:12px}.balance-strip div:last-child{grid-column:1/-1}}

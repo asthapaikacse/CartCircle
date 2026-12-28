@@ -1,3 +1,4 @@
+import {requestSchema,balances,peer} from "../lib/requests.mjs";
 import {completedSummary} from "../lib/completed.mjs";
 import {sendSupportMail} from "../lib/support-mail.mjs";
 import {signInOrigin} from '../lib/origin.mjs';
@@ -53,7 +54,7 @@ let init;
 const setup = () =>
   tx(async (q) => {
     await q("select pg_advisory_xact_lock(54018)");
-    for (let s of schema.split(";")) if (s.trim()) await q(s);
+    for (let s of (schema+requestSchema).split(";")) if (s.trim()) await q(s);
   });
 const token = (g, t) =>
   String(
@@ -92,6 +93,7 @@ async function main(q, b, user, now) {
   const save = () => q("update users set profile=$1 where id=$2", [f, u]);
   const admin = !!email && env.REVIEWER_EMAIL?.trim().toLowerCase() === email;
   const reviewer = admin || (!!email && env.BACKUP_REVIEWER_EMAIL?.trim().toLowerCase() === email);
+  if(a==="peerCreate" || a==="peerUpdate")return peer(q,b,user,now,notify);
   if (a === "clearLocation") {
     await q("update users set loc=null, expires=null where id=$1", [u]);
     return {};
@@ -166,10 +168,12 @@ async function main(q, b, user, now) {
       orders: (await q("select d from carts where d->'people' ? $1", [u])).map(
         (r) => project(r.d, u),
       ),
+      paymentRequests: (await q("select d from peer_requests where payer=$1 or receiver=$1",[u])).map(x=>x.d),
       reports: await q("select * from cases where uid=$1", [u]),
     };
   }
   if (a === "deleteAccount") {
+    ok(!(await q("select 1 from peer_requests where (payer=$1 or receiver=$1) and not closed limit 1",[u])).length,"Resolve open payment requests before deleting your account.");
     ok(
       !(
         await q(
@@ -330,6 +334,7 @@ async function main(q, b, user, now) {
       "select d,updated from carts where d->>'status'='Closed' and d->'people' ? $1 order by updated desc,id desc limit 101", [u]);
     const completedOrders = completedRows.slice(0,100).map(({d:o,updated}) => completedSummary(o,u,updated)).filter(Boolean);
     return {
+      ...(b.payments===true?{payments:await balances(q,u,b.historyPage)}:{}),
       completedOrders,
       completedMore: completedRows.length > 100,
       me: {
@@ -841,6 +846,7 @@ async function handler(req, res) {
       ? ["chat" + (b.oid || b.gid), 20, 60]
       : a === "create" ? ["circle"+uid, 8,3600]
       : a === "export" ? ["export"+uid, 5,3600]
+      : a === "peerCreate" ? ["peerCreate",10,3600]
       : a === "report" ? ["report"+uid, 10,3600]
       : a === "newOrder"
         ? ["order", 5, 3600]
