@@ -154,7 +154,7 @@ main {
   margin-bottom: 28px;
 }
 .hero p,
-.login p {
+.login > div > p {
   color: #deeee1;
   max-width: 470px;
 }
@@ -273,6 +273,16 @@ dialog {
 .login .card {
   color: #173e34;
   margin: 0;
+}
+.login .card p,
+.login .card .sub,
+.login .card summary {
+  color: #254d42;
+  line-height: 1.55;
+}
+.login .card summary {
+  cursor: pointer;
+  font-weight: 700;
 }
 .login .art {
   width: 90%;
@@ -454,3 +464,11 @@ a {
 .pickup-bot{display:flex;gap:12px;background:#e5f4de;border-radius:14px;padding:14px;margin:0 0 16px;overflow-wrap:anywhere}
 .pickup-bot svg{margin-top:3px;color:var(--green)}
 .pickup-bot b{font-size:13px;color:var(--green)}
+
+/* Login card: override the light hero copy on the white card. */
+.login .card p, .login .card .sub, .login .card summary,
+.login > .card > p, .login > div.card > p {
+  color: #34594F !important;
+  opacity: 1;
+  line-height: 1.6;
+}
