@@ -1,6 +1,6 @@
 import {revision} from "../lib/legal.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { env, local, tx, schema } from "../lib/db.mjs";
+import { env, local, tx, schema, single } from "../lib/db.mjs";
 import { change, person } from "../lib/order.mjs";
 import {
   id,
@@ -503,8 +503,8 @@ async function main(q, b, user, now) {
           .filter((m) => !f.block?.includes(m.uid)),
       };
     let body = str(b.body, 700);
-    await q(
-      "insert into messages(room,uid,name,body,stamp,reply) values($1,$2,$3,$4,$5,$6)",
+    const [message] = await q(
+      "insert into messages(room,uid,name,body,stamp,reply) values($1,$2,$3,$4,$5,$6) returning *",
       [room, u, name, body, now, str(b.reply, 100, false)],
     );
     let targets = visible.filter((i) => i !== u);
@@ -512,7 +512,7 @@ async function main(q, b, user, now) {
       "insert into inbox(uid,body,stamp) select id,$1,$2 from users where id=any($3::text[]) and not(coalesce(profile->'mute','[]') ? $4 or coalesce(profile->'block','[]') ? $5)",
       ["New message in " + (o?.store || g.name), now, targets, room, u],
     );
-    return {};
+    return {message};
   }
   ok(o);
   if (a === "joinOrder") {
@@ -566,14 +566,9 @@ async function main(q, b, user, now) {
 }
 async function limit(k, max, sec, now) {
   const end = (Math.floor(now / (sec * 1000)) + 1) * sec * 1000;
-  const n = await tx(
-    async (q) =>
-      (
-        await q(
-          "insert into limits values($1,1,$2) on conflict(k) do update set n=limits.n+1 returning n",
-          [hash(k + ":" + end), end],
-        )
-      )[0].n,
+  const [{n}] = await single(
+    "insert into limits values($1,1,$2) on conflict(k) do update set n=limits.n+1 returning n",
+    [hash(k + ":" + end), end],
   );
   ok(
     n <= max,

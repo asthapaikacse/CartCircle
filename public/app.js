@@ -10,6 +10,8 @@ let S,
   page = "Home",
   invite = new URLSearchParams(location.search).get("invite"),
   busy = false,
+  generation = 0,
+  background = null,
   timer,
   auth = {},
   room = "",
@@ -54,8 +56,9 @@ function toast(t) {
   el.textContent = t;
   timer = setTimeout(() => (el.textContent = ""), 4800);
 }
-async function api(action, data = {}) {
+async function api(action, data = {}, signal) {
   let r = await fetch("/api/cart", {
+    signal: signal || AbortSignal.timeout(25000),
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CartCircle": "1" },
     body: JSON.stringify({
@@ -129,28 +132,59 @@ function login(pin) {
   root.innerHTML = `<div class="login"><div>${brand}<h1>Small orders.<br>Shared deliveries.</h1><p>Find people nearby who need a few things too. Fill a cart together and split the bill.</p>${art}</div>${card(pin !== undefined ? `<h2>Check your email</h2><p class="sub" style="color:#456">Enter the code for ${esc(auth.email)}.</p>${pin ? badge("Local demo code: " + pin) : ""}${form("verify", field("pin", "Six-digit code", "", "text", true, 'autocomplete="one-time-code"'), "Sign in")}${btn("Change email", "restart")}` : `<div class="tag" style="color:#175">Neighbourhood shopping</div><h2>Join your circle</h2>${form("login", field("name", "Display name", "", "text", true, 'maxlength="35"') + field("email", "Email address", "", "email") + agreementFields(), "Send sign-in code")}<br><small>One email code. No password. Your email stays private.</small>`)}</div>`;
   icons();
 }
-async function refresh() {
-  let data = await api("state");
-  S = data;
-  M = S.me;
-  offset = S.server - Date.now();
-
-  if (!S.circles.some((g) => g.id === gid && g.member))
-    gid = S.circles.find((g) => g.member)?.id || "";
-  G = S.circles.find((g) => g.id === gid);
-  O = S.orders.find((o) => o.id === oid);
-  if (oid && !O) {
-    oid = "";
-    page = "Orders";
+function applySelection(){
+  if(!S.circles.some(g=>g.id===gid && g.member))gid=S.circles.find(g=>g.member)?.id || "";
+  G=S.circles.find(g=>g.id===gid);
+  O=S.orders.find(o=>o.id===oid);
+  if(oid && !O){oid=room="";page="Orders"}
+  if(room && !oid && !G?.allowed){room="";page="Home"}
+}
+function editing(){
+  return dlg.open || !!document.querySelector("input:focus,textarea:focus,select:focus,button:active") ||
+    !!document.querySelector('[name="body"]')?.value || !!reply ||
+    (page==="Circles" && ($('[name="query"]')?.value??filter)!==filter);
+}
+async function refresh(quiet=false, signal){
+  const ticket=generation;
+  const [data,chatData]=await Promise.all([
+    api("state",{},signal), room ? api("messages",{},signal):null
+  ]);
+  if(ticket!==generation || (quiet && (busy || document.hidden)))return;
+  if(quiet && editing()){
+    if(room && chatData && !dlg.open && $(".chat")){
+      msgs=chatData.messages;
+      const shell=document.createElement("template");
+      shell.innerHTML=chat();
+      const list=$(".chat");
+      list.replaceChildren(...shell.content.querySelector(".chat").childNodes);
+      icons();list.scrollTop=list.scrollHeight;
+    }
+    return;
   }
-  if (room && !oid && !G?.allowed) {
-    room = "";
-    page = "Home";
-  }
-  if (room) {
-    msgs = (await api("messages")).messages;
-  }
+  S=data;M=S.me;offset=S.server-Date.now();
+  applySelection();
+  if(room && chatData)msgs=chatData.messages;
   render();
+}
+// Background reads never hold the submit lock. Only the latest view can update the screen.
+function syncView(){
+  if(background || !S)return;
+  const controller=new AbortController();
+  background=controller;
+  const timeout=setTimeout(()=>controller.abort(),15000);
+  refresh(true,controller.signal).catch(e=>{
+    if(e.name!=="AbortError" && S && !dlg.open)toast(e.message);
+  }).finally(()=>{
+    clearTimeout(timeout);
+    if(background===controller)background=null;
+  });
+}
+function showView(){
+  applySelection();
+  msgs=[];
+  render();
+  window.scrollTo(0,0);
+  syncView();
 }
 const check = () =>
   btn(discovery==="gps" && M.exp > now() ? M.radius + " m" : "Location (optional)", "location", "map-pin");
@@ -598,23 +632,23 @@ async function run(a, v = "", d = null) {
         toast("Join a circle first");
       } else room = gid;
     }
-    return refresh();
+    return showView();
   }
   if (a === "return") {
     room = reply = "";
     if (!oid) page = "Home";
-    return refresh();
+    return showView();
   }
   if (a === "view") {
     oid = v;
     O = S.orders.find((o) => o.id === oid);
     gid = O.gid;
     page = "Orders";
-    return refresh();
+    return showView();
   }
   if (a === "chat") {
     room = oid;
-    return refresh();
+    return showView();
   }
   if (a === "earlier") {
     if (msgs.length) {
@@ -666,7 +700,7 @@ async function run(a, v = "", d = null) {
     return manage(G);
   }
   if (a === "alerts") {
-    await api("read");
+    api("read").catch(()=>toast("Could not mark notifications as read."));
     let deadlines = S.orders
       .filter(
         (o) =>
@@ -717,7 +751,10 @@ async function run(a, v = "", d = null) {
   if(["manual","skipLocation","searchCircles"].includes(a)){
     discovery=a==="skipLocation"?"skip":"manual";
     filter=a==="searchCircles"?d.query.trim():"";
-    page="Circles";oid=room="";dlg.close();return refresh();
+    page="Circles";oid=room="";dlg.close();
+    if(discovery==="skip")S.circles=S.circles.filter(g=>g.member);
+    if(a==="searchCircles")return refresh();
+    return showView();
   }
   if (a === "location")
     return modal(
@@ -891,6 +928,14 @@ async function run(a, v = "", d = null) {
     ref: v,
     case: v,
   });
+  if(a==="send" && r.message){
+    reply="";
+    msgs.push(r.message);
+    render();
+    $('[name=body]')?.focus();
+    syncView();
+    return;
+  }
   if (a === "logout" || a === "deleteAccount") {
     localStorage.removeItem("gid");
     location.href = "/";
@@ -917,38 +962,44 @@ async function run(a, v = "", d = null) {
   await refresh();
   if (a === "create" && d.anchor && !r.anchored) toast("Circle created. GPS was too imprecise, so its distance is unverified.");
   if (a === "invite") manage(S.circles.find((g) => g.id === gid));
-  if (a === "send") $("[name=body]").focus();
+  if (a === "send") $("[name=body]")?.focus();
 }
-async function act(a, v, d) {
-  if (busy) return;
-  busy = true;
+async function act(a,v,d,button){
+  if(busy){toast("Please wait for the current action to finish.");return}
+  generation++;
+  background?.abort();
+  background=null;
+  busy=true;
+  const old=button?.innerHTML;
+  const timer=setTimeout(()=>{
+    if(button?.isConnected){
+      button.disabled=true;
+      button.setAttribute("aria-busy","true");
+      button.textContent=a==="send"?"Sending…":a==="login"?"Requesting code…":a==="verify"?"Signing in…":"Working…";
+    }
+  },100);
   try {
-    await run(a, v, d);
-  } catch (e) {
-    toast(e.message);
-  } finally {
-    busy = false;
+    await run(a,v,d);
+  }catch(e){
+    toast(e.name==="TimeoutError"?"Connection timed out. Refresh to check the result before retrying.":e.message);
+  }finally{
+    clearTimeout(timer);
+    if(button?.isConnected && button.hasAttribute("aria-busy")){
+      button.disabled=false;
+      button.removeAttribute("aria-busy");
+      button.innerHTML=old;
+    }
+    busy=false;
   }
 }
-document.onclick = (e) => {
-  let t = e.target.closest("[data-a]");
-  if (t) act(t.dataset.a, t.dataset.v);
+document.onclick=e=>{
+ const t=e.target.closest("[data-a]");
+ if(t)act(t.dataset.a,t.dataset.v,null,t);
 };
-document.onsubmit = (e) => {
-  e.preventDefault();
-  let t = e.target;
-  act(t.dataset.action, t.dataset.v, Object.fromEntries(new FormData(t)));
-};
-document.oninput = (e) => {
-  if (e.target.id === "search")
-    document
-      .querySelectorAll(".grid .card")
-      .forEach(
-        (c) =>
-          (c.hidden = !c.textContent
-            .toLowerCase()
-            .includes(e.target.value.toLowerCase())),
-      );
+document.onsubmit=e=>{
+ e.preventDefault();
+ const t=e.target;
+ act(t.dataset.action,t.dataset.v,Object.fromEntries(new FormData(t)),e.submitter||t.querySelector("button"));
 };
 refresh().catch((e) => {
   login();
@@ -967,5 +1018,5 @@ setInterval(() => {
     page !== "Account" &&
     !$(".chat")?.matches(":hover")
   )
-    act("refresh");
+    syncView();
 }, 10000);

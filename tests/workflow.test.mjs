@@ -90,7 +90,9 @@ test("three accounts, one out of range, settlement and pickup", async () => {
   await m("join");
   assert.equal((await m("state")).circles.find(c=>c.id===gid).pickup,"Gate");
   let who = (await m("state")).me.id;
-  await m("send", { body: "Hi" });
+  const sent = await m("send", { body: "Hi" });
+  assert.equal(sent.message.body, "Hi");
+  assert.equal(sent.message.uid,who);
   assert.equal((await h("messages")).messages.length, 1);
   await m("request", {
     store: "Market",
