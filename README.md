@@ -1,6 +1,6 @@
-# CartCircle
+# GateBasket
 
-A mobile-first web app for neighbours to combine shopping lists, approve a shared bill and arrange collection. One organiser buys from the store manually. CartCircle records direct transfers. No store login, stored funds, payment processor or automatic bank verification is involved.
+A mobile-first web app for neighbours to combine shopping lists, approve a shared bill and arrange collection. One organiser buys from the store manually. GateBasket records direct transfers. No store login, stored funds, payment processor or automatic bank verification is involved.
 
 ## Try it on Windows
 
@@ -19,13 +19,13 @@ Wait for the server to print its URL and open http://127.0.0.1:3000. If PowerShe
 4. Refresh the organiser’s order. Lock the cart. Enter actual line prices, 0 discount, 6 fees and 206 total. Enter a fictional recipient in the demo. Check that shares are 183 and 23. Both users approve. The buyer records a simulated transfer reference. The organiser confirms it. Do not send real money during testing.
 5. Claim checkout. Only after actually ordering in a live scenario should the organiser record the merchant reference, ETA and redacted receipt text. Mark arrival. Each buyer supplies their collection code. The organiser confirms their own code too if they bought items. Resolve refunds and disputes before closing.
 6. For the request-first flow, post a request before anyone opens an order. An alert matches the same store spelling, overlapping pickup window and a cutoff no later than the request deadline. The requester still joins and adds their own item. No purchase is authorised by a post.
-7. GPS expiry only affects GPS discovery. Members can still use Orders, chat and checkout. An expired cutoff stops edits. The organiser can lock, cancel, or extend after everyone votes. Check Orders for earlier activity.
+7. GPS expiry affects nearby discovery and location-based chat. Use a current on-site code instead of GPS for chat in an anchored circle. Orders and checkout stay available. An expired cutoff stops edits. The organiser can lock, cancel, or extend after everyone votes. Check Orders for earlier activity.
 
 ## Deploy on Vercel
 
 1. Push the extracted project to a private Git repository, including dotfiles and package-lock.json. Exclude node_modules, .demo-data, generated public/icons.js and all real secrets. In Vercel import the repository. Set the root to the directory containing vercel.json. Use Other as the framework, Node 24.x, npm ci, npm run build, and public as output. Keep api/cart.js at the project root under api, outside public. This is a JavaScript project.
 2. For new installations only, provision an empty PostgreSQL database close to your deployment. Supply its pooled connection string as DATABASE_URL with TLS and trusted certificates. Use a dedicated schema/database and role with create table, create index and read/write rights. First API access creates tables under an advisory lock. See lib/db.mjs. Keep preview and production databases separate. For future schema changes use versioned migrations.
-3. Configure Google as described in LAUNCH.md. Only enable public email codes after verifying a sending domain in Resend. Add OPERATOR_NAME and PRIVACY_EMAIL (see the final section) and the environment variables below in Vercel project settings, with separate values per environment. Re-deploy after changes. Never expose credentials to frontend JavaScript. Do not set LOCAL or TEST_DB.
+3. Configure Google as described in LAUNCH.md. Only enable public email codes after verifying a sending domain in Resend. Add OPERATOR_NAME (see the final section) and the environment variables below in Vercel project settings, with separate values per environment. Re-deploy after changes. Never expose credentials to frontend JavaScript. Do not set LOCAL or TEST_DB.
 4. Open the HTTPS deployment and sign in with a real email. Check spam and sender verification if codes fail. If testing GPS discovery, allow location access while at the designated public landmark. Test the example above with two independent accounts. In production there is no displayed code or synthetic check-in button. Do not use real payments for the smoke test.
 5. For an invite-only circle, create it as Hidden. Use Circles → Manage → New invite, copy the link and share privately. It expires after a day. A valid invitation works without GPS. A zone code is optional for an anchored circle. Read access to historical settlement remains available after leaving a group.
 
@@ -35,7 +35,7 @@ Wait for the server to print its URL and open http://127.0.0.1:3000. If PowerShe
 | DATABASE_URL | Required. PostgreSQL pooled URL. |
 | APP_SECRET | Required. Generate a unique server-only secret with the command below. Rotating it signs everyone out. |
 | RESEND_API_KEY | Required for live email codes. |
-| MAIL_FROM | For email OTP only. Verified sender such as CartCircle <login@yourdomain.com>. |
+| MAIL_FROM | For email OTP only. Verified sender such as GateBasket <login@yourdomain.com>. |
 | REVIEWER_EMAIL | Set this to your trusted moderator’s lowercase email before the pilot. That account can review all submitted cases in Account and reply. |
 | VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT | Optional Web Push. Set all three together. Use a mailto: contact as subject, then enable push under Account in a supported browser. |
 
@@ -60,7 +60,7 @@ Reference links: [Vercel Node functions](https://vercel.com/docs/functions/runti
 
 ## Privacy and terms update · 28 December 2026
 
-Set two additional public values in Vercel before building. OPERATOR_NAME is the actual individual or company operating CartCircle. PRIVACY_EMAIL is a monitored public mailbox for privacy requests, complaints and appeals. Do not enter a secret or an address you do not control. The Vercel build checks these fields. Local development defaults to a demo notice. Inspect /privacy.html and /terms.html in a production preview. The templates are in legal/. The build writes both pages plus public/revision.js.
+Set OPERATOR_NAME to the public operator name. PUBLIC_SUPPORT_URL is optional. The build does not publish PRIVACY_EMAIL. Check the generated privacy and terms pages on your deployment.
 
 This version uses an adults-only pilot by self-declaration. Users must check two initially empty boxes before requesting a login code. The server checks the revision at both authentication steps. The latest accepted version, declaration and server time are stored in the user profile after successful verification. This is not an identity check. Revision changes invalidate previous session signatures. Update lib/legal.mjs, the visible date in build.mjs and the templates together when changing policies. Archive the previous text and date securely for your records.
 

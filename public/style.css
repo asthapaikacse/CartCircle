@@ -472,3 +472,12 @@ a {
   opacity: 1;
   line-height: 1.6;
 }
+.paystats {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px;margin:12px 0}
+.paystats div,.paywarning{padding:12px;border-radius:12px;background:#edf4eb;overflow-wrap:anywhere}
+.paystats b{display:block;font-size:1.25rem;color:#124537}
+.paystats div:nth-child(3),.paywarning{background:#fff2dd}
+.paystats small{color:#324e44}
+.paywarning{margin:10px 0}
+.payqr:not([hidden]){width:min(100%,320px);height:auto;display:block;margin:12px auto;image-rendering:pixelated}
+.ledger .entry{overflow-wrap:anywhere}
+.chat { overflow-anchor: none; }

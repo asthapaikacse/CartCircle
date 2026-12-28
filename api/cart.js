@@ -1,3 +1,4 @@
+import {notificationRecipients} from "../lib/settlement.mjs";
 import {beginGoogle,readGoogle,googleIdentity} from "../lib/google.mjs";
 import {revision} from "../lib/legal.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -23,6 +24,12 @@ const same = (a, b) =>
   timingSafeEqual(Buffer.from(a), Buffer.from(b));
 // Cache candidate IDs only. Exact permission and distance checks always run.
 const cache = new Map();
+const messageRow = m => ({...m,id:String(m.id)});
+function messageId(value){
+  ok((typeof value==="string" || Number.isSafeInteger(value)) && /^[1-9]\d{0,18}$/.test(String(value)) &&
+    BigInt(value)<=9223372036854775807n,"Invalid message identifier");
+  return String(value);
+}
 async function candidates(q, l) {
   if (!fresh(l)) return [];
   const cell = Math.floor(l.lat * 100);
@@ -80,7 +87,8 @@ async function main(q, b, user, now) {
     return { start, end };
   };
   const save = () => q("update users set profile=$1 where id=$2", [f, u]);
-  const admin = env.REVIEWER_EMAIL === email;
+  const admin = !!email && env.REVIEWER_EMAIL?.trim().toLowerCase() === email;
+  const reviewer = admin || (!!email && env.BACKUP_REVIEWER_EMAIL?.trim().toLowerCase() === email);
   if (a === "clearLocation") {
     await q("update users set loc=null, expires=null where id=$1", [u]);
     return {};
@@ -154,7 +162,7 @@ async function main(q, b, user, now) {
   if (a === "export") {
     return {
       user: { id: u, name, email, area: f.area, agreement:f.agreement },
-      messages: await q("select * from messages where uid=$1", [u]),
+      messages: (await q("select id::text as id,room,uid,name,body,stamp,reply from messages where uid=$1", [u])).map(messageRow),
       orders: (await q("select d from carts where d->'people' ? $1", [u])).map(
         (r) => project(r.d, u),
       ),
@@ -186,6 +194,7 @@ async function main(q, b, user, now) {
     ok(locValid(point), "Location unavailable or too imprecise");
     await q("update users set loc=$1,expires=$2 where id=$3", [
       {
+        zoneId:b.zone || null,
         lat: point.lat,
         lng: point.lng,
         radius: point.radius,
@@ -242,7 +251,15 @@ async function main(q, b, user, now) {
     const query = str(b.query,100,false).toLowerCase();
     const nearbyIds = gps ? await candidates(q,l) : [];
     const groups = await q(
-      "select d from circles where d->'members' ? $2 or d->>'invite'=$3 or (d->>'policy'!='Hidden' and (($4::boolean and id=any($1::text[])) or ($5::boolean and ($6='' or strpos(lower(concat_ws(' ',d->>'name',d->>'area')), $6)>0)))) order by (d->'members' ? $2 or d->>'invite'=$3) desc limit 150",
+      `select d from (
+        select d,0 as priority from circles where d->'members' ? $2
+        union all
+        (select d,case when d->>'invite'=$3 then 1 else 2 end as priority
+         from circles where not (d->'members' ? $2) and
+          (d->>'invite'=$3 or (d->>'policy'!='Hidden' and
+           (($4::boolean and id=any($1::text[])) or ($5::boolean and ($6='' or strpos(lower(concat_ws(' ',d->>'name',d->>'area')), $6)>0)))))
+         order by priority,lower(d->>'name'),id limit 150)
+      ) matches order by priority,lower(d->>'name'),d->>'id'`,
       [nearbyIds,u,b.invite||"-",gps,!gps&&!skipped,query],
     );
     let circles = [], active;
@@ -263,6 +280,7 @@ async function main(q, b, user, now) {
         currency: g.currency,
         cap: g.zone?.radius ?? null,
         anchored: !!g.zone,
+        chatAllowed:member && !g.banned[u] && (!g.zone || nearby || (fresh(l) && l.zoneId===g.id)),
         tz: g.tz,
         member,
         owner,
@@ -295,6 +313,13 @@ async function main(q, b, user, now) {
         if (o.until <= now || f.block?.includes(o.host) || !active) continue;
         if(!keys(o.people).every(i=>active.members[i]))continue;
       }
+      const buyer=o.people[u];
+      if(o.status==="Collecting" && o.host!==u && buyer && !buyer.removed && !buyer.sent && !buyer.issue && !buyer.attempt &&
+        buyer.due>buyer.paid && o.deadline>now && o.deadline-now<=300000){
+        const sent=await q("insert into attempts values($1,$2) on conflict do nothing returning k",
+          ["due:"+o.id+":"+o.version+":"+u,o.deadline+86400000]);
+        if(sent.length)await notify(q,[u],o.store+" · Payment window closes within 5 minutes. Review your balance in Orders.");
+      }
       let view = project(o, u);
       if (view.joined && o.until <= now && o.status === "Open")
         view.expired = true;
@@ -320,6 +345,13 @@ async function main(q, b, user, now) {
         "select * from inbox where uid=$1 order by id desc limit 40",
         [u],
       ),
+      reviews: reviewer ? await q(
+        `select c.id as oid,c.g as gid,c.d->>'store' as store,(c.d->>'rev')::int as rev,
+         m.key as who,m.value->>'name' as buyer,m.value->>'issue' as issue
+         from carts c cross join lateral jsonb_each(c.d->'people') m
+         where c.d->>'status'!='Closed' and not (c.d->'people' ? $1)
+         and c.d->>'host'<>$1 and coalesce(m.value->>'issue','')<>''
+         order by c.updated,c.id,m.key limit 100`,[u]) : [],
       cases: await q(
         "select * from cases where uid=$1 or $2::boolean order by stamp desc limit 50",
         [u, admin],
@@ -494,25 +526,31 @@ async function main(q, b, user, now) {
     : null;
   if (b.oid) ok(o, "Order unavailable");
   if (a === "messages" || a === "send") {
-    if (o) ok(o.people[u] && !o.people[u].removed && !g.banned[u],"Order chat unavailable",403);
-    else localOnly();
+    localOnly();
+    if(o)ok(o.people[u] && !o.people[u].removed,"Order chat unavailable",403);
+    ok(!g.zone || nearby || (fresh(l) && l.zoneId===g.id),
+       "Check in near the pickup point or use the on-site code to open chat.",403);
     const room = o?.id || g.id;
-    let visible = o ? keys(o.people).filter(i=>!o.people[i].removed && !g.banned[i]) : keys(g.members);
-    visible.push(u);
-    if (a === "messages")
-      return {
-        messages: (
-          await q(
-            "select * from messages where room=$1 and id<$2 and uid=any($3::text[]) order by id desc limit 30",
-            [room, b.before || "9223372036854775807", visible],
-          )
-        )
-          .reverse()
-          .filter((m) => !f.block?.includes(m.uid)),
-      };
+    const visible = o ? keys(o.people).filter(i=>!o.people[i].removed && g.members[i] && !g.banned[i]) : keys(g.members);
+    if(a==="messages"){
+      // Access belongs to the reader. History remains when a writer moves or leaves.
+      const blocked=f.block||[];
+      const rows=await q(
+        b.after ?
+        "select id::text as id,room,uid,name,body,stamp,reply from messages where room=$1 and id>$2 and not(uid=any($3::text[])) order by messages.id asc limit 100" :
+        "select id::text as id,room,uid,name,body,stamp,reply from messages where room=$1 and id<$2 and not(uid=any($3::text[])) order by messages.id desc limit 30",
+        [room,b.after || b.before || "9223372036854775807",blocked]);
+      const messages=(b.after?rows:rows.reverse()).map(messageRow);
+      let removed=[];
+      if(b.loaded?.length){
+        const live=new Set((await q("select id::text as id from messages where room=$1 and id=any($2::bigint[]) and not(uid=any($3::text[]))",[room,b.loaded,blocked])).map(x=>x.id));
+        removed=b.loaded.filter(i=>!live.has(i));
+      }
+      return {messages,removed};
+    }
     let body = str(b.body, 700);
     const [message] = await q(
-      "insert into messages(room,uid,name,body,stamp,reply) values($1,$2,$3,$4,$5,$6) returning *",
+      "insert into messages(room,uid,name,body,stamp,reply) values($1,$2,$3,$4,$5,$6) returning id::text as id,room,uid,name,body,stamp,reply",
       [room, u, name, body, now, str(b.reply, 100, false)],
     );
     let targets = visible.filter((i) => i !== u);
@@ -520,9 +558,26 @@ async function main(q, b, user, now) {
       "insert into inbox(uid,body,stamp) select id,$1,$2 from users where id=any($3::text[]) and not(coalesce(profile->'mute','[]') ? $4 or coalesce(profile->'block','[]') ? $5)",
       ["New message in " + (o?.store || g.name), now, targets, room, u],
     );
-    return {message};
+    return {message:messageRow(message)};
   }
   ok(o);
+  if(a==="reviewDispute"){
+    ok(reviewer && !o.people[u] && o.host!==u,"An independent reviewer is required.",403);
+    ok(o.rev===b.rev,"The order changed. Review the latest case.",409);
+    const buyer=o.people[b.who];
+    ok(buyer?.issue && o.status!=="Closed","Dispute is no longer active.",409);
+    const reason=str(b.answer,500);
+    const caseId=buyer.caseId || id();
+    if(!buyer.caseId)await q("insert into cases values($1,$2,$3,$4,null,$5)",[caseId,b.who,o.id,buyer.issue,now]);
+    await q("update cases set answer=$1 where id=$2 and uid=$3 and ref=$4",["Reviewer decision: "+reason,caseId,b.who,o.id]);
+    buyer.reviewedVersion=o.version||0;
+    (buyer.payments??=[]).push({kind:"Dispute cleared by reviewer",at:now,amount:Math.max(buyer.paid,buyer.due),version:o.version||0});
+    (o.reviews??=[]).push({caseId,reviewer:u,who:b.who,reason,at:now});
+    buyer.issue="";delete buyer.caseId;o.rev++;
+    await q("update carts set d=$1,updated=$2 where id=$3",[o,now,o.id]);
+    await notify(q,[...new Set([b.who,o.host])],o.store+" · Reviewer cleared a dispute. Payment and refund amounts are unchanged.");
+    return {};
+  }
   if (a === "joinOrder") {
     ok(!f.block?.includes(o.host) && keys(o.people).every(i=>g.members[i]),"Order membership changed");
     if (o.start)
@@ -546,25 +601,28 @@ async function main(q, b, user, now) {
     ok(ids.every(i=>g.members[i]),"A participant left or was suspended. Resolve membership first.");
   }
   if (["item", "remove"].includes(a)) localOnly();
+  if(a==="startTransfer")localOnly();
   change(o, b, u, name, now);
   if (a === "joinOrder" && o.start) {
     o.people[u].from = b.availableFrom;
     o.people[u].to = b.availableTo;
   }
-  if (a === "issue")
-    await q("insert into cases values($1,$2,$3,$4,null,$5)", [
-      id(),
-      u,
-      o.id,
-      str(b.body, 400),
-      now,
-    ]);
+  if(a==="issue" || a==="rejectPayment"){
+    const who=a==="issue"?u:b.who;
+    const buyer=o.people[who];
+    buyer.caseId=id();
+    await q("insert into cases values($1,$2,$3,$4,null,$5)",[buyer.caseId,who,o.id,buyer.issue,now]);
+  }
+  if(a==="resolve" && o.people[u].caseId){
+    await q("update cases set answer=coalesce(answer,'Resolved by participant') where id=$1",[o.people[u].caseId]);
+    delete o.people[u].caseId;
+  }
   await q("update carts set d=$1,updated=$2 where id=$3", [o, now, o.id]);
-  if (!["item", "remove"].includes(a))
+  if (!["item", "remove","startTransfer","resetTransfer"].includes(a))
     await notify(
       q,
-      keys(o.people).filter((i) => i !== u && (!o.people[i].removed || (i===b.who && ["refund","exclude"].includes(a)))),
-      o.store +
+      notificationRecipients(o,a,b.who,u),
+      a==="remind" ? o.store+" · Payment outstanding. Review your share in Orders." : o.store +
         " · " +
         o.status +
         " · " +
@@ -590,7 +648,7 @@ function publicOrigin(){
   return origin;
 }
 function googleConfig(req){
-  ok('https://'+req.headers.host===publicOrigin(),'Use the main CartCircle website to sign in',403);
+  ok('https://'+req.headers.host===publicOrigin(),'Use the main GateBasket website to sign in',403);
   ok(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.APP_SECRET?.length>=32,'Google sign-in is not configured',503);
   return {clientId:env.GOOGLE_CLIENT_ID,clientSecret:env.GOOGLE_CLIENT_SECRET,secret,redirectUri:publicOrigin()+'/api/cart'};
 }
@@ -658,8 +716,15 @@ async function handler(req, res) {
     try { b=JSON.parse(b); } catch { ok(false,'Invalid JSON'); }
   }
   ok(b && typeof b==='object' && !Array.isArray(b));
+  if(b.action==="removePost")b.mid=messageId(b.mid);
+  for(const key of ["before","after"])if(b[key]!=null && b[key]!=="")b[key]=messageId(b[key]);
+  ok(!(b.after && b.before));
+  if(b.loaded!=null){
+    ok(Array.isArray(b.loaded) && b.loaded.length<=600);
+    b.loaded=b.loaded.map(messageId);
+  }
   for(const k of ['gid','oid','key','action','before','mid','zone','who','line']) if(b[k]!=null) ok(typeof b[k]==='string' && b[k].length<=100,'Invalid request field');
-  if(b.before)ok(/^[0-9]{1,18}$/.test(b.before));
+
   ok(b && JSON.stringify(b).length < 32000);
   let a = str(b.action, 30);
   if (b.who)
@@ -716,7 +781,7 @@ async function handler(req, res) {
         body: JSON.stringify({
           from: env.MAIL_FROM,
           to: [email],
-          subject: "CartCircle sign-in code",
+          subject: "GateBasket sign-in code",
           text: "Your code is " + pin + ". It expires in 10 minutes.",
         }),
       });
@@ -808,7 +873,7 @@ async function handler(req, res) {
     );
     await Promise.allSettled(
       jobs.map((j) =>
-        webpush.sendNotification(j.sub, "CartCircle has an update", {
+        webpush.sendNotification(j.sub, "GateBasket has an update", {
           timeout: 2000,
           vapidDetails: {
             subject: env.VAPID_SUBJECT,
@@ -829,7 +894,7 @@ export default async (req, res) => {
     }
     res.end(JSON.stringify(await handler(req, res)));
   } catch (e) {
-    if (!e.status) console.error("CartCircle request failed",e.code || e.name);
+    if (!e.status) console.error("GateBasket request failed",e.code || e.name);
     if(["55P03","57014","40P01","53300","ECONNRESET"].includes(e.code)){
       res.setHeader("Retry-After","3");
       e=Object.assign(new Error("Database busy. Refresh before retrying."),{status:503});

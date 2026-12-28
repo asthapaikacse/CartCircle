@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "CartCircle",
-  "short_name": "CartCircle",
+  "name": "GateBasket",
+  "short_name": "GateBasket",
   "description": "Shop together. Share deliveries.",
   "start_url": "/",
   "scope": "/",

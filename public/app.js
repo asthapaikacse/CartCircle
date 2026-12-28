@@ -22,7 +22,7 @@ let S,
 const esc = (v) =>
     String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";"),
   ic = (n) => (n ? `<i data-lucide="${n}"></i>` : ""),
-  brand = `<div class="brand">${ic("shopping-basket")}CartCircle</div>`;
+  brand = `<div class="brand">${ic("shopping-basket")}GateBasket</div>`;
 const art = `<svg class="art" viewBox="0 0 350 260" aria-hidden="true"><circle cx="178" cy="137" r="114" fill="#28594a"/><path d="M50 75h24m-12-12v24m221 74h28m-14-14v28M248 24v20m-10-10h20" stroke="#e5f69c" stroke-width="5" stroke-linecap="round"/><g transform="rotate(-8 175 135)"><rect x="87" y="58" width="53" height="115" rx="24" fill="#ffbd63" transform="rotate(-18 114 115)"/><path stroke="#ce7839" stroke-linecap="round" stroke-width="7" d="M84 78l24 6M92 101l24 6"/><path fill="#c7ecf0" d="M142 74l14-20h40l17 20v92h-71z"/><path fill="#76b6ce" d="M142 76h71v21h-71zM156 45h40v12h-40z"/><g fill="#99d169"><ellipse cx="227" cy="98" rx="21" ry="53" transform="rotate(20 227 98)"/><ellipse cx="251" cy="110" rx="21" ry="44" transform="rotate(42 251 110)"/></g><circle cx="193" cy="131" r="34" fill="#ff6f49"/><path d="M73 129h214l-19 82q-2 12-18 12H110q-15 0-18-12z" fill="#d8f593"/><path stroke="#96c458" stroke-width="12" stroke-linecap="round" d="M122 161l6 36m29-36 2 36m34-36-2 36m34-36-6 36"/><rect x="62" y="123" rx="11" width="234" height="23" fill="#ebffbb"/></g></svg>`;
 const btn = (t, a, i = "", c = "alt", v = "") =>
   `<button type="button" class="${c}" data-a="${a}" data-v="${esc(v)}">${ic(i)}${esc(t)}</button>`;
@@ -149,35 +149,85 @@ function applySelection(){
   if(oid && !O?.joined){O=undefined;}
   if(oid && !O){oid=room="";page="Orders"}
   if(O?.excluded){room=reply="";msgs=[];}
-  if(room && !oid && !G?.allowed){room="";page="Home"}
+  if(room && !oid && (!G?.allowed || G.id!==room)){room="";page="Home"}
 }
 function editing(){
   return dlg.open || !!document.querySelector("input:focus,textarea:focus,select:focus,button:active") ||
     !!document.querySelector('[name="body"]')?.value || !!reply ||
     (page==="Circles" && ($('[name="query"]')?.value??filter)!==filter);
 }
-async function refresh(quiet=false, signal){
-  const ticket=generation;
-  const [data,chatData]=await Promise.all([
-    api("state",{},signal), room ? api("messages",{},signal).catch(e=>{if(e.status===403||e.status===404)return {denied:true,messages:[]};throw e}):null
-  ]);
-  if(ticket!==generation || (quiet && (busy || document.hidden)))return;
-  if(chatData?.denied){room=reply="";msgs=[];page="Orders";quiet=false;toast("Chat access has changed.");}
-  if(quiet && editing()){
-    if(room && chatData && !dlg.open && $(".chat")){
-      msgs=chatData.messages;
-      const shell=document.createElement("template");
-      shell.innerHTML=chat();
-      const list=$(".chat");
-      list.replaceChildren(...shell.content.querySelector(".chat").childNodes);
-      icons();list.scrollTop=list.scrollHeight;
-    }
-    return;
+let chatCursor="", checkOffset=0;
+function resetThread(){
+  msgs=[];chatCursor="";checkOffset=0;reply="";
+}
+function mergeMessages(previous,incoming,removed=[]){
+  const gone=new Set(removed.map(String));
+  const map=new Map();
+  for(const m of [...previous,...incoming]){
+    const id=String(m.id);
+    if(!gone.has(id))map.set(id,{...m,id});
   }
+  return [...map.values()].sort((a,b)=>a.id.length-b.id.length || (a.id<b.id?-1:a.id>b.id?1:0));
+}
+function messageQuery(){
+  // Rotate through long histories to reconcile server-side deletions.
+  if(checkOffset>=msgs.length)checkOffset=0;
+  const loaded=msgs.slice(checkOffset,checkOffset+500).map(m=>String(m.id));
+  checkOffset+=loaded.length;
+  return {after:chatCursor || undefined,loaded};
+}
+function patchThread(batch,mode="poll"){
+  const list=$(".chat");
+  const first=!msgs.length;
+  const bottom=list && list.scrollHeight-list.clientHeight-list.scrollTop<36;
+  const anchor=list && [...list.children].find(el=>el.getBoundingClientRect().bottom>list.getBoundingClientRect().top);
+  const y=anchor?.getBoundingClientRect().top;
+  const oldTop=list?.scrollTop||0;
+  msgs=mergeMessages(msgs,batch.messages,batch.removed);
+  if(mode==="poll" && batch.messages.length)chatCursor=String(batch.messages.at(-1).id);
+  if(!list)return;
+  const live=new Set(msgs.map(m=>m.id));
+  const nodes=new Map();
+  for(const child of [...list.children]){
+    if(!live.has(child.dataset.mid))child.remove();
+    else nodes.set(child.dataset.mid,child);
+  }
+  let next=null;
+  for(let i=msgs.length-1;i>=0;i--){
+    const m=msgs[i];
+    let node=nodes.get(m.id);
+    if(!node){
+      const shell=document.createElement("template");
+      shell.innerHTML=bubble(m);
+      node=shell.content.firstElementChild;
+      list.insertBefore(node,next);
+    }
+    next=node;
+  }
+  if(first || mode==="sent" || (mode!=="earlier" && bottom))list.scrollTop=list.scrollHeight;
+  else if(anchor?.isConnected)list.scrollTop=oldTop+anchor.getBoundingClientRect().top-y;
+}
+async function refresh(quiet=false,signal){
+  const ticket=generation,requested=room;
+  const [data,batch]=await Promise.all([
+    api("state",{},signal), requested ? api("messages",messageQuery(),signal).catch(e=>{
+      if([403,404].includes(e.status))return {denied:e.message};
+      throw e;
+    }):null
+  ]);
+  if(ticket!==generation || requested!==room || (quiet && (busy || document.hidden)))return;
   if(M && M.id!==data.me.id){location.replace("/");return;}
+  if(batch?.denied){
+    resetThread();room="";page=oid?"Orders":"Home";quiet=false;
+    toast(batch.denied);
+  }
+  if(quiet && !room && editing())return;
   S=data;M=S.me;offset=S.server-Date.now();
   applySelection();
-  if(room && chatData)msgs=chatData.messages;
+  if(room && batch && room===requested){
+    patchThread(batch);
+    if(quiet && $(".chat"))return;
+  }
   render();
 }
 // Background reads never hold the submit lock. Only the latest view can update the screen.
@@ -195,10 +245,13 @@ function syncView(){
 }
 function showView(){
   applySelection();
-  msgs=[];
+  resetThread();
   render();
   window.scrollTo(0,0);
   syncView();
+}
+function canChat(g){
+  return !g.anchored || (g.chatAllowed && M.exp>now());
 }
 const check = () =>
   btn(discovery==="gps" && M.exp > now() ? M.radius + " m" : "Location (optional)", "location", "map-pin");
@@ -242,9 +295,77 @@ function orderCard(o) {
       `<small>By ${esc(o.hostName)} · ${o.count}/${o.limit} people · ${esc(o.slot)}</small><div class="track"><i style="width:${Math.min(100, (100 * o.total) / (o.target || 1))}%"></i></div>${row(`<b>${money(o.total, c)} of ${money(o.target, c)}</b>`, badge(o.total >= o.target ? "Target reached" : money(o.target - o.total, c) + " to go", o.total < o.target))}${row(`<small>Cutoff · ${time(o.until)}</small>`, btn(o.joined ? "View order" : "Review & join", o.joined ? "view" : "joinReview", "arrow-right", "", o.id))}`,
   );
 }
+function ledgerRows(o){
+  const host=o.host===M.id;
+  return Object.entries(o.people).filter(([i])=>i!==o.host && (host || i===M.id)).map(([,p])=>p);
+}
+function paymentDashboard(orders,detail=false){
+ const sums=new Map();
+ for(const o of orders){
+  if(!o.joined || (!o.version && !o.excluded))continue;
+  const currency=o.currency||"INR";
+  for(const p of ledgerRows(o)){
+   const s=sums.get(currency)||[0,0,0,0,0,0];
+   const refunds=(p.payments||[]).reduce((a,e)=>a+(e.kind==="Refund confirmed"?e.amount:0),0);
+   s[0]+=p.paid+refunds;
+   if(p.issue)s[2]+=Math.max(p.due,p.paid);
+   else if(p.sent || p.attempt)s[4]+=p.sent||p.attempt.amount;
+   else s[1]+=Math.max(0,p.due-p.paid);
+   s[3]+=refunds;s[5]+=Math.max(0,p.paid-p.due);
+   sums.set(currency,s);
+  }
+ }
+ if(!sums.size)return "";
+ return card('<h2>Payments</h2><p class="sub">'+(detail?(orders[0].host===M.id?"Contributions from buyers":"Your transfers"):"Your transfers and collections across listed orders")+' · manually confirmed</p>'+
+ [...sums].map(([currency,values])=>'<div class="paystats">'+values.map((n,i)=>'<div><small>'+["Paid","Pending","Disputed","Refunded","In progress","Refund owed"][i]+'</small><b>'+money(n,currency)+'</b></div>').join("")+'</div>').join("")+
+ '<small>Paid is the total received before refunds. Disputed shows the affected share or payment. Figures can overlap.</small>');
+}
+function paymentLog(o){
+ const entries=ledgerRows(o).flatMap(p=>(p.payments||[]).map(e=>({...e,name:p.name}))).reverse().sort((a,b)=>b.at-a.at);
+ if(!entries.length)return "";
+ return card('<details class="ledger"><summary>Transaction history ('+entries.length+')</summary>'+entries.map(e=>
+ '<div class="entry">'+row('<b>'+esc(e.kind)+'</b>',money(e.amount,o.currency))+
+ '<small>'+esc(e.name)+' · '+time(e.at)+' · v'+e.version+(e.reference?' · Ref '+esc(e.reference):'')+'</small></div>').join("")+'</details>');
+}
+function upiLink(o,t){
+ const data={pa:o.upi,pn:o.pay,am:(t.amount/100).toFixed(2),cu:"INR",tn:"GateBasket "+t.id.slice(0,12),tr:t.id};
+ return "upi://pay?"+Object.entries(data).map(([k,v])=>k+"="+encodeURIComponent(v)).join("&");
+}
+function showPayment(o){
+ const t=o.people[M.id].attempt;
+ const uri=upiLink(o,t);
+ modal("Pay "+money(t.amount,"INR"),
+  '<p>Check the recipient and amount in your UPI app before paying. Use only one method.</p><b>'+esc(o.pay)+'</b><p>'+esc(o.upi)+'</p>'+
+  '<canvas class="payqr" aria-label="UPI payment QR code"></canvas>'+
+  actions(btn("Open UPI app","openUPI","",""),btn("Copy UPI ID","copyUPI"))+
+  '<p class="sub">If your app blocks the link, scan from another phone or use the ID manually. Enter a PIN only in your own UPI app. Close this window to report the result.</p><div class="error"></div>');
+ const canvas=dlg.querySelector("canvas");
+ const expire=()=>{if(!dlg.open || !canvas.isConnected)return;
+  if(now()>=o.deadline){dlg.close();toast("Window closed. Check your bank before reporting the result.");return;}
+  setTimeout(expire,Math.min(1000,o.deadline-now()));
+ };
+ expire();
+ try{
+  const grid=window.cartQR(uri);
+  canvas.width=canvas.height=(grid.length+8)*8;
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle="black";
+  grid.forEach((r,y)=>r.forEach((on,x)=>{if(on)ctx.fillRect((x+4)*8,(y+4)*8,8,8)}));
+ }catch{canvas.hidden=true;toast("QR unavailable. Use the UPI ID.");}
+}
+function paymentActions(o,p){
+ if(o.host===M.id || p.removed || p.sent || p.due<=p.paid || !p.approved || p.refunding)return "";
+ if(p.attempt)return '<div class="paywarning"><b>Transfer in progress · '+money(p.attempt.amount)+'</b><p>Check your bank first. If pending, wait. Do not send again.</p>'+
+ actions(btn("Report successful transfer","sent"),btn("No debit · reset","resetTransfer","","warn"))+'</div>';
+ if(p.issue)return '<p>Resolve your dispute before paying.</p>';
+ if(o.upi && now()>=o.deadline)return '<p>Payment window closed. Ask for an updated quote.</p>';
+ return o.upi?actions(btn("Pay "+money(p.due-p.paid)+" via UPI","startTransfer","","")):
+ actions(btn("I sent "+money(p.due-p.paid),"sent"));
+}
+
 function orders() {
   return (
-    row("<h1>My orders</h1>", btn("Refresh", "refresh", "refresh-cw")) +
+    row("<h1>My orders</h1>", btn("Refresh", "refresh", "refresh-cw")) + paymentDashboard(S.orders) +
     '<div class="grid pad">' +
     (S.orders
       .filter((o) => o.joined)
@@ -264,7 +385,7 @@ function circles() {
             "<h2>" + esc(g.name) + "</h2>",
             badge(g.member ? "Joined" : g.policy),
           ) +
-            `<p>${esc(g.area)} · ${g.count} members · ${g.band ? "GPS estimate within " + g.band + " m" : "Distance unverified"}</p><p>${esc(g.access)}</p><small>${esc(g.rules)} · ${esc(g.tz)} · ${g.currency}</small>` +
+            `<p>${esc(g.area)} · ${g.count} members · ${g.anchored ? "Chat needs check-in · " : ""}${g.band ? "GPS estimate within " + g.band + " m" : "Distance unverified"}</p><p>${esc(g.access)}</p><small>${esc(g.rules)} · ${esc(g.tz)} · ${g.currency}</small>` +
             actions(
               g.member
                 ? btn("Open", "choose", "arrow-right", "", g.id)
@@ -327,9 +448,9 @@ function detail() {
     pickup = s === "Pickup",
     placed = pickup || s === "Placed",
     a = (t, k, i = "", c = "alt", v = "") => btn(t, k, i, c, v);
-  if(o.excluded)return row(a("Orders","nav","arrow-left","plain","Orders"),badge("Excluded"))+card(
+  if(o.excluded)return row(a("Orders","nav","arrow-left","plain","Orders"),badge("Excluded"))+paymentDashboard([o],true)+paymentLog(o)+card(
     "<h2>"+esc(o.store)+"</h2><p>Your items were removed. Refund outstanding: "+money(p.paid)+"</p>"+
-    actions(p.refunding?a("Confirm refund received","refundOk"):"",s!=="Closed"?(p.issue?a("Resolve my issue","resolve"):a("Dispute","issue")):"",a("Contact reviewer","report","","alt",o.id)));
+    actions(p.refunding?a("Confirm refund received","refundOk"):"",s!=="Closed"?(p.issue?a("Resolve my issue","resolve"):(!p.paid || p.reviewedVersion===(o.version||0))?"":a("Dispute","issue")):"",a("Contact reviewer","report","","alt",o.id)));
   let lines = o.lines
     .map(
       (l) =>
@@ -348,8 +469,8 @@ function detail() {
         s === "Placed" ? a("Mark arrived", "arrive", "package-check", "") : "",
         placed ? a("Change ETA", "reschedule") : "",
         pickup || s === "Cancelled" ? a("Close & settle", "close") : "",
-        !["Closed", "Cancelled"].includes(s)
-          ? a("Send reminder", "remind")
+        buy && ledgerRows(o).some(m=>!m.issue && !m.removed && !m.sent && !m.attempt && m.due>m.paid)
+          ? a("Remind unpaid buyers", "remind")
           : "",
         open || locked || buy ? a("Cancel order", "cancel", "", "warn") : "",
       )
@@ -360,11 +481,12 @@ function detail() {
   ) => `<div class="entry">${row("<b>" + esc(m.name) + (i === M.id ? " (you)" : "") + "</b>", badge(m.removed ? "Excluded" : m.collected ? "Collected" : m.approved ? "Approved" : "Waiting", !m.approved))}
  ${o.version ? `<small>Items ${money(m.base || 0)} − ${money(m.discount || 0)} + fees ${money(m.fee || 0)}</small>${row("<b>Due " + money(m.due) + "</b>", i === o.host ? "Organiser" : "Received " + money(m.paid))}` : ""}
  ${m.issue ? '<p class="error">' + esc(m.issue) + "</p>" : ""}
+ ${m.attempt ? "<p>Transfer in progress · "+money(m.attempt.amount)+"</p>" : ""}
  ${m.sent ? "Transfer sent · " + money(m.sent) + " · " + esc(m.reference) : ""}
  ${m.pending ? "Merchant refund pending · " + money(m.pending) : ""}
  ${m.refunding ? "Refund sent · " + money(m.refunding) : m.paid > m.due ? "Refund owed · " + money(m.paid - m.due) : ""}
  ${m.collector ? "Collector · " + esc(m.collector) : ""}
- ${actions(h && m.sent ? a("Confirm received", "received", "", "", i) + a("Not found", "rejectPayment", "", "warn", i) : "", h && i !== M.id && m.paid > m.due && !m.refunding ? a("Mark refund sent", "refund", "", "alt", i) : "", h && placed && !m.removed ? (m.pending ? a("Credit received", "creditReceived", "", "alt", i) : a("Missing item", "credit", "", "alt", i)) : "", h && pickup && !m.collected && !m.removed ? a("Check code", "collect", "", "", i) : "", h && i !== M.id && !m.removed && (locked || buy) ? a("Exclude", "exclude", "", "warn", i) : "")}</div>`;
+ ${actions(h && m.sent ? a("Confirm received", "received", "", "", i) + a("Not found", "rejectPayment", "", "warn", i) : "", h && i !== M.id && m.paid > m.due && !m.refunding ? a("Mark refund sent", "refund", "", "alt", i) : "", h && placed && !m.removed ? (m.pending ? a("Credit received", "creditReceived", "", "alt", i) : a("Missing item", "credit", "", "alt", i)) : "", h && pickup && !m.collected && !m.removed ? a("Check code", "collect", "", "", i) : "", h && i !== M.id && !m.removed && !m.sent && !m.attempt && !m.issue && (locked || buy) && (now()>=(o.deadline||o.until) && (!o.version || m.paid<m.due || (!m.approved && !m.paid))) ? a("Exclude", "exclude", "", "warn", i) : "")}</div>`;
   return (
     row(a("Orders", "nav", "arrow-left", "plain", "Orders"), badge(s)) +
     `<h1>${esc(o.store)}</h1><p>${esc(o.pickup)} · ${esc(o.slot)} · cutoff ${time(o.until)} · ${esc(o.access)}</p><div class="split"><div>` +
@@ -391,7 +513,7 @@ function detail() {
                 "extendVote",
               )
             : "",
-          !h && (open || locked || buy)
+          !h && !p.attempt && !p.sent && !p.paid && (open || locked || buy)
             ? a("Withdraw", "withdraw", "", "warn")
             : "",
         ) +
@@ -421,7 +543,7 @@ function detail() {
           .join(""),
     ) +
     "</div><div>" +
-    card(
+    paymentDashboard([o],true)+paymentLog(o)+card(
       actions(
         !p.removed ? a("Order chat", "chat", "messages-square") : "",
         a("Refresh", "refresh", "refresh-cw"),
@@ -432,7 +554,7 @@ function detail() {
             (o.placeBy < now() ? " · Overdue. Report if unresolved." : "")
           : "") +
         (buy && !p.removed
-          ? `<h3>Quote v${o.version} · ${money(o.bill)}</h3><p>Approve by ${time(o.deadline)}. Direct transfer to ${esc(o.pay)}. Verify the recipient independently. Payments are not protected.</p>${actions(!p.approved ? a("Approve " + money(p.due), "approve", "", "") : "", !h && p.approved && p.paid < p.due && !p.sent ? a("I sent " + money(p.due - p.paid), "sent", "", "") : "", a("Compare solo price", "compare"))}`
+          ? `<h3>Quote v${o.version} · ${money(o.bill)}</h3><p>${now()>=o.deadline?"Window closed":"Approve and pay by"} · ${time(o.deadline)}. Direct transfer to ${esc(o.pay)}${o.upi?" · "+esc(o.upi):""}. Verify the recipient independently. Payments are not protected.</p>${actions(!p.approved && (h || p.due<=p.paid || now()<o.deadline) ? a("Approve " + money(p.due), "approve", "", "") : "", a("Compare solo price", "compare"))}${paymentActions(o,p)}`
           : "") +
         (pickup && !p.collected && !p.removed
           ? `<p>Collection code · ${badge(p.code)}</p>${a("Nominate collector", "delegate")}`
@@ -446,7 +568,7 @@ function detail() {
           s !== "Closed"
             ? p.issue
               ? a("Resolve my issue", "resolve")
-              : a("Dispute", "issue", "", "warn")
+              : p.reviewedVersion===(o.version||0) ? "" : a("Dispute", "issue", "", "warn")
             : "",
           a("Contact reviewer", "report", "", "alt", o.id),
         ),
@@ -454,6 +576,7 @@ function detail() {
     "</div></div>"
   );
 }
+function bubble(m){return `<div data-mid="${esc(m.id)}" class="bubble ${m.uid === M.id ? "mine" : ""}"><b>${esc(m.name)}</b> <small>${time(m.stamp)}</small><br><small>${esc(m.reply)}</small><p>${esc(m.body)}</p>${actions(btn("Reply", "reply", "", "plain", m.id), m.uid !== M.id ? btn("Block", "block", "", "plain", m.uid) + btn("Report", "report", "", "plain", room + "/" + m.id) : "", G?.owner && !O ? btn("Delete", "removePost", "", "warn", m.id) : "")}</div>`;}
 function chat() {
   return (
     row(
@@ -470,9 +593,9 @@ function chat() {
       ),
     ) +
     card(
-      `<aside class="pickup-bot" role="status">${ic("bot")}<div><b>CartCircle Bot</b><div>Pickup point is: <strong>${esc(O ? O.pickup : G?.pickup) || "Please confirm in chat"}</strong><small>Confirm the meeting point with your group.</small></div></div></aside>` +
+      `<aside class="pickup-bot" role="status">${ic("bot")}<div><b>GateBasket Bot</b><div>Pickup point is: <strong>${esc(O ? O.pickup : G?.pickup) || "Please confirm in chat"}</strong><small>Confirm the meeting point with your group.</small></div></div></aside>` +
       btn("Earlier messages", "earlier") +
-        `<div class="chat">${msgs.map((m) => `<div class="bubble ${m.uid === M.id ? "mine" : ""}"><b>${esc(m.name)}</b> <small>${time(m.stamp)}</small><br><small>${esc(m.reply)}</small><p>${esc(m.body)}</p>${actions(btn("Reply", "reply", "", "plain", m.id), m.uid !== M.id ? btn("Block", "block", "", "plain", m.uid) + btn("Report", "report", "", "plain", room + "/" + m.id) : "", G?.owner && !O ? btn("Delete", "removePost", "", "warn", m.id) : "")}</div>`).join("") || ""}</div>` +
+        `<div class="chat">${msgs.map(bubble).join("") || ""}</div>` +
         form(
           "send",
           '<small id="reply">' +
@@ -483,6 +606,12 @@ function chat() {
         ),
     )
   );
+}
+function reviewQueue(){
+  if(!S.reviews?.length)return "";
+  return "<h2>Independent dispute review</h2>"+S.reviews.map((c,i)=>
+    '<div class="entry"><b>'+esc(c.store)+' · '+esc(c.buyer)+'</b><br><small>Order '+esc(c.oid)+'</small><p>'+esc(c.issue)+'</p>'+
+    btn("Review dispute","reviewDispute","","alt",String(i))+'</div>').join("");
 }
 function account() {
   return (
@@ -510,7 +639,7 @@ function account() {
           .join(""),
     ) +
     card(
-      "<h2>Support & appeals</h2>" +
+      reviewQueue() + "<h2>Support & appeals</h2>" +
         btn("New report", "report", "", "alt", "General") +
         S.cases
           .map(
@@ -566,7 +695,7 @@ function fields(a, v) {
         field("pickup", "Enter pickup point", "", "text", true, 'placeholder="Main gate, canteen or library steps" maxlength="150"') +
         "<p class='sub'>Pick a public place. Everyone in the circle will see this name in chat.</p>" +
         field("access", "Access details (optional)", "", "text", false, 'placeholder="East entrance, open until 9 pm" maxlength="160"') +
-        (M.exp>now()?'<label class="choice"><input type="checkbox" name="anchor" value="yes"><span>Include in GPS discovery using my current check-in (only if I am at the pickup point).</span></label>':"<p class='sub'>GPS is optional. People can find this circle by name or invitation.</p>") +
+        (M.exp>now()?'<label class="choice"><input type="checkbox" name="anchor" value="yes"><span>Require a current GPS or zone check-in for chat and include in GPS discovery using my current check-in (only if I am at the pickup point).</span></label>':"<p class='sub'>GPS is optional. People can find this circle by name or invitation.</p>") +
         field(
           "rules",
           "Community rules",
@@ -593,11 +722,12 @@ function fields(a, v) {
         cash("discount", "Basket discount", 0) +
         cash("fees", "Delivery and shared fees", 0) +
         cash("bill", "Actual checkout total") +
-        field("pay", "Recipient name and transfer address", O.pay) +
-        field("minutes", "Approval period in minutes", 10, "number")
+        field("pay", "Recipient name or manual transfer instructions", O.pay,"text",true,'maxlength="120"') +
+        (O.currency==="INR"?field("upi","Organiser UPI ID (optional)",O.upi||"","text",false,'maxlength="100" placeholder="name@bank"')+"<small>Enter the bank recipient name above. Check your ID carefully. Leave blank for manual transfers.</small>":"") +
+        field("minutes", "Approval and payment window (minutes)", 10, "number")
       );
     case "sent":
-      return field("reference", "Transfer reference (never enter a PIN)");
+      return "<p>Only report a successful bank transfer. Never enter a PIN or OTP.</p>"+field("reference", "Bank transaction reference","","text",true,'maxlength="80"');
     case "placed":
       return (
         field("reference", "Merchant order reference") +
@@ -624,7 +754,29 @@ function fields(a, v) {
   }
 }
 async function run(a, v = "", d = null) {
-  if (a === "dismiss") return dlg.close();
+  if(a==="reviewDispute"){
+    const c=S.reviews[Number(v)];
+    if(!c)return toast("Refresh the review queue.");
+    if(!d)return modal("Review dispute",'<b>'+esc(c.store)+' · '+esc(c.buyer)+'</b><p>'+esc(c.issue)+'</p>'+
+      form(a,"<p>Clearing removes the order hold. Payments and refunds stay unchanged. The affected participant will receive your reason.</p>"+
+      field("answer","Reason for clearing the dispute","","text",true,'maxlength="500"'),"Clear dispute",v));
+    await api(a,{gid:c.gid,oid:c.oid,who:c.who,rev:c.rev,answer:d.answer});
+    dlg.close();await refresh();return toast("Decision recorded.");
+  }
+  if (a === "dismiss") {dlg.close();dlg.innerHTML="";return;}
+  if(a==="copyUPI"){await navigator.clipboard.writeText(O.upi);return toast("UPI ID copied");}
+  if(a==="openUPI"){
+    const t=O.people[M.id].attempt;
+    if(!t || now()>=O.deadline)return toast("Window closed. Check your bank and close this dialog.");
+    const uri=upiLink(O,t);
+    dlg.close();dlg.innerHTML="";location.assign(uri);return;
+  }
+  if(a==="resetTransfer"){
+    if(!confirm("Only reset if your bank confirms there is no pending or successful debit. Reset this attempt?"))return;
+    d={checked:true,attemptId:O.people[M.id].attempt.id};
+  }
+  if(a==="sent" && d)d.attemptId=O.people[M.id].attempt?.id;
+  if(a==="startTransfer" && !confirm("Have you checked the recipient and confirmed you have not paid already?"))return;
   if (a === "restart") return login();
   if (a === "googleStart") {
     const r=await api(a,d);
@@ -651,9 +803,13 @@ async function run(a, v = "", d = null) {
     oid = room = reply = "";
     gid = localStorage.gid || gid;
     if (page === "Chat") {
+      G=S.circles.find(g=>g.id===gid && g.member) || S.circles.find(g=>g.member);
+      gid=G?.id||"";
       if (!G?.allowed) {
         page = "Circles";
         toast("Join a circle first");
+      } else if(!canChat(G)){
+        page="Home";return run("location");
       } else room = gid;
     }
     return showView();
@@ -671,20 +827,22 @@ async function run(a, v = "", d = null) {
     return showView();
   }
   if (a === "chat") {
+    if(!G || !G.member)return toast("Circle membership is required for chat.");
+    if(!canChat(G))return run("location");
     room = oid;
     return showView();
   }
   if (a === "earlier") {
-    if (msgs.length) {
-      let old = (await api("messages", { before: msgs[0].id })).messages;
-      msgs = old.concat(msgs);
-      render();
-      $(".chat").scrollTop = 0;
+    if(msgs.length){
+      const batch=await api("messages",{before:String(msgs[0].id)});
+      patchThread(batch,"earlier");
+      if(!batch.messages.length)toast("Start of chat reached.");
     }
     return;
   }
   if (a === "reply") {
-    let m = msgs.find((m) => m.id === v);
+    let m = msgs.find((m) => String(m.id) === String(v));
+    if(!m)return toast("Message unavailable.");
     reply = (m.name + " · " + m.body).slice(0, 95);
     $("#reply").textContent = reply;
     $("[name=body]").focus();
@@ -783,14 +941,14 @@ async function run(a, v = "", d = null) {
   if (a === "location")
     return modal(
       "Optional location",
-      "<p>Use GPS for nearby search (up to 900 m), search manually, or skip location. GPS is never required to use your circle.</p>" +
+      "<p>Search manually or use GPS within 900 m. Chat in a circle with a saved location requires a current check-in. Use GPS or ask the circle owner for an on-site code. Check-ins last five minutes.</p>" +
         (M.exp>now()?btn("Clear check-in","clearLocation"):"") +
         actions(btn("Manual search","manual","search"),btn("Skip location","skipLocation")) + form("gps", radios(), "Use current location",v) +
         (S.local ? btn("Use demo campus", "demo", "map-pin","alt",v) : "") +
         "<details><summary>Use an on-site code</summary>" +
         form(
           "zone",
-          field("zone", "Zone ID") + field("pin", "Current code") + radios(),
+          field("zone", "Zone ID",G?.anchored ? G.id : "") + field("pin", "Current code") + radios(),
           "Check in",v,
         ) +
         "</details>",
@@ -829,7 +987,7 @@ async function run(a, v = "", d = null) {
         type: "application/json",
       }),
     );
-    link.download = "CartCircle.json";
+    link.download = "GateBasket.json";
     link.click();
     return;
   }
@@ -947,15 +1105,16 @@ async function run(a, v = "", d = null) {
     ...d,
     who: v,
     line: v,
-    mid: v,
+    mid: a==="removePost" ? String(v) : undefined,
     rid: v,
     ref: v,
     case: v,
   });
   if(a==="send" && r.message){
     reply="";
-    msgs.push(r.message);
-    render();
+    patchThread({messages:[r.message]},"sent");
+    $("#reply").textContent="";
+    $('[name=body]').value="";
     $('[name=body]')?.focus();
     syncView();
     return;
@@ -987,6 +1146,11 @@ async function run(a, v = "", d = null) {
   reply = "";
   await refresh();
   if (a === "create" && d.anchor && !r.anchored) toast("Circle created. GPS was too imprecise, so its distance is unverified.");
+  if(a==="startTransfer" && O?.people[M.id]?.attempt)showPayment(O);
+  if(a==="issue")toast("Dispute recorded. Check Account for the reviewer’s response.");
+  if(a==="sent")toast("Payment reported. Waiting for the organiser to confirm.");
+  if(a==="refund")toast("Refund recorded. Waiting for the buyer to confirm.");
+  if(a==="remind")toast("Unpaid buyers notified.");
   if (a === "invite") manage(S.circles.find((g) => g.id === gid));
   if (a === "send") $("[name=body]")?.focus();
 }
@@ -1007,6 +1171,9 @@ async function act(a,v,d,button){
   try {
     await run(a,v,d);
   }catch(e){
+    if(e.status===403 && room && ["earlier","send"].includes(a)){
+      resetThread();room="";page=oid?"Orders":"Home";render();
+    }
     if(e.status===409){
       dlg.close();
       await refresh().catch(()=>{});
@@ -1032,6 +1199,8 @@ document.onsubmit=e=>{
  act(t.dataset.action,t.dataset.v,Object.fromEntries(new FormData(t)),e.submitter||t.querySelector("button"));
 };
 window.addEventListener("online",()=>{if(S)syncView();else location.reload()});
+window.addEventListener("pagehide",()=>{if(dlg.querySelector(".payqr")){dlg.close();dlg.innerHTML=""}});
+
 window.addEventListener("offline",()=>toast("Offline. Wait for connection before submitting."));
 document.addEventListener("visibilitychange",()=>{if(!document.hidden && !busy)syncView()});
 refresh().catch((e) => {
@@ -1045,12 +1214,7 @@ setInterval(() => {
     !busy &&
     !document.hidden &&
     !dlg.open &&
-    !$("input:focus") &&
-    !$("textarea:focus") &&
-    !$("#search") &&
-    !$("form input")?.value &&
-    page !== "Account" &&
-    !$(".chat")?.matches(":hover")
+    (room || (!$("input:focus") && !$("textarea:focus") && !$("#search") && !$("form input")?.value && page !== "Account"))
   )
     syncView();
 }, 10000);
