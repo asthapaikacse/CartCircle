@@ -102,6 +102,7 @@ async function main(q, b, user, now) {
   if (a === "push") {
     let s = b.subscription;
     if (s) {
+      ok(typeof s.endpoint==="string" && URL.canParse(s.endpoint));
       let url = new URL(s.endpoint);
       ok(
         url.protocol === "https:" &&
@@ -235,6 +236,7 @@ async function main(q, b, user, now) {
     return { gid: g.id, anchored:!!zone };
   }
   if (a === "state") {
+    delete f.googleSub;
     const gps = b.discovery === "gps";
     const skipped = b.discovery === "skip";
     const query = str(b.query,100,false).toLowerCase();
@@ -349,16 +351,20 @@ async function main(q, b, user, now) {
       g.policy === "Open" ||
       (g.invite && g.invite === b.invite && g.inviteUntil > now)
     )
-      g.members[u] = name;
+      {ok(keys(g.members).length<250,"Circle is full");g.members[u] = name;}
     else {
       ok(g.policy === "Approval");
+      ok(keys(g.pending).length<250,"Applications are full");
+      ok(!g.pending[u],"Already requested");
       g.pending[u] = name;
       await notify(q, [g.owner], "New request to join " + g.name);
     }
+    if(g.members[u])delete g.pending[u];
     return write();
   }
   if (a === "leave") {
     ok(member, "Membership required");
+    ok(!(await q("select 1 from carts where g=$1 and d->'people' ? $2 and d->>'status'!='Closed' limit 1",[g.id,u])).length,"Finish or withdraw from active orders before leaving");
     if (owner) {
       ok(keys(g.members).length === 1, "Transfer ownership before leaving");
       g.policy = "Hidden";
@@ -389,7 +395,7 @@ async function main(q, b, user, now) {
     if (a === "revoke") delete g.invite;
     if (a === "accept" || a === "decline") {
       ok(g.pending[w]);
-      if (a === "accept") g.members[w] = g.pending[w];
+      if (a === "accept") {ok(!g.banned[w] && keys(g.members).length<250,"Membership unavailable");g.members[w] = g.pending[w];}
       delete g.pending[w];
     }
     if (a === "transfer") {
@@ -399,6 +405,7 @@ async function main(q, b, user, now) {
     if (a === "suspend") {
       ok(w !== u && g.members[w]);
       g.banned[w] = str(b.reason, 200);
+      delete g.pending[w];
       delete g.members[w];
       await notify(q, [w], "Suspension from " + g.name + ": " + g.banned[w]);
     }
@@ -487,10 +494,10 @@ async function main(q, b, user, now) {
     : null;
   if (b.oid) ok(o, "Order unavailable");
   if (a === "messages" || a === "send") {
-    if (o) ok(o.people[u] && !o.people[u].removed);
+    if (o) ok(o.people[u] && !o.people[u].removed && !g.banned[u],"Order chat unavailable",403);
     else localOnly();
     const room = o?.id || g.id;
-    let visible = o ? keys(o.people).filter(i=>!o.people[i].removed) : keys(g.members);
+    let visible = o ? keys(o.people).filter(i=>!o.people[i].removed && !g.banned[i]) : keys(g.members);
     visible.push(u);
     if (a === "messages")
       return {
@@ -556,7 +563,7 @@ async function main(q, b, user, now) {
   if (!["item", "remove"].includes(a))
     await notify(
       q,
-      keys(o.people).filter((i) => i !== u),
+      keys(o.people).filter((i) => i !== u && (!o.people[i].removed || (i===b.who && ["refund","exclude"].includes(a)))),
       o.store +
         " · " +
         o.status +
@@ -577,9 +584,15 @@ async function limit(k, max, sec, now) {
     429,
   );
 }
-function googleConfig(){
+function publicOrigin(){
+  const origin=env.APP_ORIGIN || 'https://cartcircle-n5cs.vercel.app';
+  ok(/^https:\/\/[a-z0-9.-]+$/i.test(origin),'Check APP_ORIGIN',503);
+  return origin;
+}
+function googleConfig(req){
+  ok('https://'+req.headers.host===publicOrigin(),'Use the main CartCircle website to sign in',403);
   ok(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.APP_SECRET?.length>=32,'Google sign-in is not configured',503);
-  return {clientId:env.GOOGLE_CLIENT_ID,clientSecret:env.GOOGLE_CLIENT_SECRET,secret,redirectUri:'https://cartcircle-n5cs.vercel.app/api/cart'};
+  return {clientId:env.GOOGLE_CLIENT_ID,clientSecret:env.GOOGLE_CLIENT_SECRET,secret,redirectUri:publicOrigin()+'/api/cart'};
 }
 function sessionCookie(user,now){
   const s=[user.id,user.epoch,now+604800000].join('.');
@@ -592,22 +605,33 @@ async function googleCallback(req,res){
   const clear=googleCookie('',0);
   res.setHeader('Set-Cookie',clear);
   try{
-    const config=googleConfig();
-    const query=new URL(req.url,'https://cartcircle-n5cs.vercel.app').searchParams;
+    const config=googleConfig(req);
+    const query=new URL(req.url,publicOrigin()).searchParams;
     const data=readGoogle(req.headers.cookie?.match(/(?:^|;\s*)cc_google=([^;]+)/)?.[1],query.get('state'),config,revision);
     ok(!query.has('error'),'Google sign-in cancelled');
-    const p=await googleIdentity(query.get('code'),data.verifier,config);
     if(!init) init=setup().catch(e=>{init=null;throw e});
     await init;
+    const once=await single('insert into attempts values($1,$2) on conflict do nothing returning k',['oauth:'+hash(data.state),data.exp]);
+    ok(once.length,'Already used');
+    const p=await googleIdentity(query.get('code'),data.verifier,config);
     const now=Date.now();
     const user=await tx(async q=>{
+      const linked=await q("select id,email,epoch from users where profile->>'googleSub'=$1 for update",[p.sub]);
+      if(linked.length){
+        ok(linked[0].email===p.email,'Account email changed',403);
+        await q("update users set profile=profile || $1::jsonb where id=$2",[{agreement:{revision,acceptedAt:now,adultDeclared:true}},linked[0].id]);
+        return linked[0];
+      }
       const rows=await q("insert into users(id,email,name,profile) values($1,$2,$3,$4) on conflict(email) do update set profile=users.profile || excluded.profile where users.profile->>'googleSub' is null or users.profile->>'googleSub'=$5 returning id,epoch",[id(),p.email,p.name,{googleSub:p.sub,agreement:{revision,acceptedAt:now,adultDeclared:true}},p.sub]);
       ok(rows.length===1,'Account identity mismatch',403);
       return rows[0];
     });
     res.setHeader('Set-Cookie',[clear,sessionCookie(user,now)]);
-    res.setHeader('Location','/');
-  }catch(e){res.setHeader('Location','/?google_error=1');}
+    res.setHeader('Location',data.invite?'/?invite='+encodeURIComponent(data.invite):'/');
+  }catch(e){
+    if(!e.status || e.status>=500)console.error('Google sign-in failed',e.status||500);
+    res.setHeader('Location','/?google_error=1');
+  }
   res.statusCode=303;res.end();
 }
 async function handler(req, res) {
@@ -628,23 +652,30 @@ async function handler(req, res) {
       throw e;
     });
   await init;
-  const b = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+  let b=req.body;
+  if(typeof b==='string'){
+    ok(Buffer.byteLength(b)<=32000,'Request too large',413);
+    try { b=JSON.parse(b); } catch { ok(false,'Invalid JSON'); }
+  }
+  ok(b && typeof b==='object' && !Array.isArray(b));
+  for(const k of ['gid','oid','key','action','before','mid','zone','who','line']) if(b[k]!=null) ok(typeof b[k]==='string' && b[k].length<=100,'Invalid request field');
+  if(b.before)ok(/^[0-9]{1,18}$/.test(b.before));
   ok(b && JSON.stringify(b).length < 32000);
   let a = str(b.action, 30);
   if (b.who)
     ok(typeof b.who === "string" && !Object.hasOwn(Object.prototype, b.who));
   if (b.line) ok(typeof b.line === "string");
-  if (b.invite) ok(typeof b.invite === "string");
+  if (b.invite) ok(typeof b.invite === "string" && /^[a-f0-9-]{36}$/i.test(b.invite),"Invalid invitation");
   if (Math.random() < 0.03)
     await tx(async (q) => {
       for (let table of ["limits", "otp", "attempts"])
-        await q("delete from " + table + " where expires<$1", [now]);
+        await q("delete from " + table + " where ctid in (select ctid from "+table+" where expires<$1 limit 500)", [now]);
       await q("update users set loc=null,expires=null where expires<$1", [now]);
     });
   if(a==='googleStart'){
     ok(b.terms===revision && b.privacy===revision,'Review the current terms and privacy notice before continuing.');
     await limit('google:'+ (req.headers['x-vercel-forwarded-for']||'local'),30,900,now);
-    const g=beginGoogle(googleConfig(),revision,now);
+    const g=beginGoogle(googleConfig(req),revision,now,b.invite||null);
     res.setHeader('Set-Cookie',googleCookie(g.cookie,600));
     return {url:g.url};
   }
@@ -658,7 +689,12 @@ async function handler(req, res) {
       900,
       now,
     );
+    if(!local){
+      ok(env.RESEND_API_KEY && env.MAIL_FROM && env.ENABLE_EMAIL_OTP!=="false","Email sign-in is unavailable. Use Google.",503);
+      if(/@resend\.dev/i.test(env.MAIL_FROM))ok(email===env.RESEND_TEST_EMAIL?.toLowerCase(),"Use Google during email testing.",403);
+    }
     if (a === "login") {
+      await limit("send:"+ (req.headers["x-vercel-forwarded-for"] || "local"),30,900,now);
       await limit("mail" + email, 3, 900, now);
       const pin = code();
       await tx((q) =>
@@ -671,6 +707,8 @@ async function handler(req, res) {
       ok(env.RESEND_API_KEY && env.MAIL_FROM, "Configure email delivery", 503);
       let r = await fetch("https://api.resend.com/emails", {
         method: "POST",
+        signal: AbortSignal.timeout(8000),
+        redirect:"error",
         headers: {
           authorization: "Bearer " + env.RESEND_API_KEY,
           "content-type": "application/json",
@@ -682,9 +720,10 @@ async function handler(req, res) {
           text: "Your code is " + pin + ". It expires in 10 minutes.",
         }),
       });
-      ok(r.ok, "Email delivery failed. Check verified sender.", 502);
+      ok(r.ok, "Email delivery failed. Try Google or contact support.", 502);
       return {};
     }
+    ok(typeof b.pin==="string" && /^\d{6}$/.test(b.pin),"Enter a six-digit code");
     let user = await tx(async (q) => {
       let t = (
         await q(
@@ -725,6 +764,9 @@ async function handler(req, res) {
   let [type, max, period] =
     a === "send"
       ? ["chat" + (b.oid || b.gid), 20, 60]
+      : a === "create" ? ["circle"+uid, 8,3600]
+      : a === "export" ? ["export"+uid, 5,3600]
+      : a === "report" ? ["report"+uid, 10,3600]
       : a === "newOrder"
         ? ["order", 5, 3600]
         : ["state", "messages"].includes(a)
@@ -732,6 +774,7 @@ async function handler(req, res) {
           : a === "collect" || a === "loc"
             ? [a, 10, 60]
             : ["write", 30, 60];
+  if(a==="send")await limit("allChats:"+uid,40,60,now);
   await limit(type + uid, max, period, now);
   let out = await tx(async (q) => {
     const user = (
@@ -742,6 +785,7 @@ async function handler(req, res) {
       )
     )[0];
     ok(user, "Sign in again", 401);
+    ok(!b.accountId || b.accountId===user.id,"Account changed. Reload before continuing.",401);
     if (type !== "read")
       ok(
         (
@@ -753,8 +797,9 @@ async function handler(req, res) {
         "Already processed. Refresh.",
         409,
       );
-    return main(q, b, user, now);
+    return main(q, b, user, Date.now());
   });
+  if(["logout","deleteAccount"].includes(a))res.setHeader("Set-Cookie","cc=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"+(local?"":"; Secure"));
   if (env.VAPID_PRIVATE_KEY && a === "state" && Math.random() < 0.15) {
     const jobs = await tx((q) =>
       q(
@@ -778,10 +823,17 @@ async function handler(req, res) {
 }
 export default async (req, res) => {
   try {
-    if(req.method==='GET') return await googleCallback(req,res);
+    if(req.method==='GET'){
+      if(!req.url?.includes('?')){res.statusCode=405;res.end();return;}
+      return await googleCallback(req,res);
+    }
     res.end(JSON.stringify(await handler(req, res)));
   } catch (e) {
-    if (local && !e.status) console.error(e);
+    if (!e.status) console.error("CartCircle request failed",e.code || e.name);
+    if(["55P03","57014","40P01","53300","ECONNRESET"].includes(e.code)){
+      res.setHeader("Retry-After","3");
+      e=Object.assign(new Error("Database busy. Refresh before retrying."),{status:503});
+    }
     res.statusCode = e.status || 500;
     res.end(
       JSON.stringify({

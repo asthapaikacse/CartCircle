@@ -24,17 +24,18 @@ Wait for the server to print its URL and open http://127.0.0.1:3000. If PowerShe
 ## Deploy on Vercel
 
 1. Push the extracted project to a private Git repository, including dotfiles and package-lock.json. Exclude node_modules, .demo-data, generated public/icons.js and all real secrets. In Vercel import the repository. Set the root to the directory containing vercel.json. Use Other as the framework, Node 24.x, npm ci, npm run build, and public as output. Keep api/cart.js at the project root under api, outside public. This is a JavaScript project.
-2. Provision an empty PostgreSQL database close to your deployment. Supply its pooled connection string as DATABASE_URL with TLS and trusted certificates. Use a dedicated schema/database and role with create table, create index and read/write rights. First API access creates tables under an advisory lock. See lib/db.mjs. Keep preview and production databases separate. For future schema changes use versioned migrations.
-3. Verify a sending domain with Resend and create an API key. Add OPERATOR_NAME and PRIVACY_EMAIL (see the final section) and the environment variables below in Vercel project settings, with separate values per environment. Re-deploy after changes. Never expose credentials to frontend JavaScript. Do not set LOCAL or TEST_DB.
+2. For new installations only, provision an empty PostgreSQL database close to your deployment. Supply its pooled connection string as DATABASE_URL with TLS and trusted certificates. Use a dedicated schema/database and role with create table, create index and read/write rights. First API access creates tables under an advisory lock. See lib/db.mjs. Keep preview and production databases separate. For future schema changes use versioned migrations.
+3. Configure Google as described in LAUNCH.md. Only enable public email codes after verifying a sending domain in Resend. Add OPERATOR_NAME and PRIVACY_EMAIL (see the final section) and the environment variables below in Vercel project settings, with separate values per environment. Re-deploy after changes. Never expose credentials to frontend JavaScript. Do not set LOCAL or TEST_DB.
 4. Open the HTTPS deployment and sign in with a real email. Check spam and sender verification if codes fail. If testing GPS discovery, allow location access while at the designated public landmark. Test the example above with two independent accounts. In production there is no displayed code or synthetic check-in button. Do not use real payments for the smoke test.
 5. For an invite-only circle, create it as Hidden. Use Circles → Manage → New invite, copy the link and share privately. It expires after a day. A valid invitation works without GPS. A zone code is optional for an anchored circle. Read access to historical settlement remains available after leaving a group.
 
 | Variable | Purpose |
 | --- | --- |
+| GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET | Google web client, server only. |
 | DATABASE_URL | Required. PostgreSQL pooled URL. |
 | APP_SECRET | Required. Generate a unique server-only secret with the command below. Rotating it signs everyone out. |
 | RESEND_API_KEY | Required for live email codes. |
-| MAIL_FROM | Required. Verified sender such as CartCircle <login@yourdomain.com>. |
+| MAIL_FROM | For email OTP only. Verified sender such as CartCircle <login@yourdomain.com>. |
 | REVIEWER_EMAIL | Set this to your trusted moderator’s lowercase email before the pilot. That account can review all submitted cases in Account and reply. |
 | VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT | Optional Web Push. Set all three together. Use a mailto: contact as subject, then enable push under Account in a supported browser. |
 

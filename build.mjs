@@ -7,7 +7,14 @@ if(process.env.VERCEL && (!name||!email)) throw Error('Set OPERATOR_NAME and PRI
 if(email&&!/^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email))throw Error('Check PRIVACY_EMAIL')
 const operator=(name||'Local test operator').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const contact=email?'<a href="mailto:'+email+'">'+email+'</a>':'the person running this local demo. Use fictional information only'
-await writeFile('public/revision.js','window.ccRevision='+JSON.stringify(revision)+';')
+const google=!!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+const testSender=/@resend\.dev/i.test(process.env.MAIL_FROM||'');
+const otp=!process.env.VERCEL || !!(process.env.ENABLE_EMAIL_OTP!=='false' && process.env.RESEND_API_KEY && process.env.MAIL_FROM && (!testSender || process.env.RESEND_TEST_EMAIL));
+if(process.env.VERCEL_ENV==='production'){
+ if(!google && !otp)throw Error('Configure Google sign-in or a working OTP sender before deploying.');
+ if(!process.env.DATABASE_URL || !(process.env.APP_SECRET?.length>=32))throw Error('Check DATABASE_URL and APP_SECRET.');
+}
+await writeFile('public/revision.js','window.ccRevision='+JSON.stringify(revision)+';window.ccAuth='+JSON.stringify({google,otp,testSender})+';')
 for(const [slug,title] of [['privacy','Privacy policy'],['terms','Terms of use']]){
 const body=await readFile('legal/'+slug+'.html','utf8')
 await writeFile('public/'+slug+'.html',`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · CartCircle</title><link rel="stylesheet" href="/style.css"></head>

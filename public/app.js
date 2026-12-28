@@ -7,8 +7,8 @@ let S,
   O,
   gid = localStorage.gid || "",
   oid = "",
-  page = "Home",
-  invite = new URLSearchParams(location.search).get("invite"),
+  invite = new URLSearchParams(location.search).get("invite")?.match(/^[0-9a-f-]{36}$/i)?.[0] || null,
+  page = invite ? "Circles" : "Home",
   busy = false,
   generation = 0,
   background = null,
@@ -67,18 +67,21 @@ async function api(action, data = {}, signal) {
       action,
       key: crypto.randomUUID(),
       rev: O?.rev,
+      accountId: M?.id,
       invite, discovery, query:filter,
       ...data,
     }),
   });
-  let x = await r.json();
+  let x;
+  try { x=await r.json(); } catch { throw Error("No confirmation received. Refresh before trying again."); }
   if (!r.ok) {
-    if (r.status === 401 && action !== "verify") {
+    if (r.status === 401 && action !== "verify" && !signal?.aborted) {
+      M=G=O=undefined; oid=room=reply="";msgs=[];
       S = null;
       dlg.close();
       login();
     }
-    throw Error(x.error);
+    throw Object.assign(Error(x.error),{status:r.status});
   }
   return x;
 }
@@ -129,14 +132,23 @@ function agreementFields(){
  <label class="choice"><input type="checkbox" name="privacy" required value="${window.ccRevision}"><span>I have read the <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a> and agree to the use of my account and activity data to sign me in, coordinate orders and keep the service secure. Location and push alerts are optional.</span></label>`;
 }
 function login(pin) {
-  root.innerHTML = `<div class="login"><div>${brand}<h1>Small orders.<br>Shared deliveries.</h1><p>Find people nearby who need a few things too. Fill a cart together and split the bill.</p>${art}</div>${card(pin !== undefined ? `<h2>Check your email</h2><p class="sub" style="color:#456">Enter the code for ${esc(auth.email)}.</p>${pin ? badge("Local demo code: " + pin) : ""}${form("verify", field("pin", "Six-digit code", "", "text", true, 'autocomplete="one-time-code"'), "Sign in")}${btn("Change email", "restart")}` : `<div class="tag" style="color:#175">Neighbourhood shopping</div><h2>Join your circle</h2>${form("googleStart", agreementFields(), "Continue with Google")}<p class="sub">Use a Gmail account. Or sign in with an email code (if enabled).</p>${form("login", field("name", "Display name", "", "text", true, 'maxlength="35"') + field("email", "Email address", "", "email") + agreementFields(), "Send sign-in code")}<br><small>One email code. No password. Your email stays private.</small>`)}</div>`;
+  const {google,otp,testSender}=window.ccAuth;
+  const emailForm=form("login",field("name","Display name","","text",true,'maxlength="35"')+field("email","Email address","","email")+agreementFields(),"Send sign-in code");
+  const email=otp ? (testSender ? "<p>Email codes are limited to the operator during testing.</p>" : "")+emailForm : "";
+  const options=(google ? '<p>Use a verified Gmail account. Your Google name becomes your display name on first sign-in.</p>'+form("googleStart",agreementFields(),"Continue with Google") : "")+
+    (google && otp ? '<details class="pad"><summary>Sign in with an email code</summary>'+email+'</details>' : email);
+  const content=pin!==undefined ? `<h2>Check your email</h2><p>Enter the code for ${esc(auth.email)}.</p>${pin?badge("Local demo code: "+pin):""}${form("verify",field("pin","Six-digit code","","text",true,'autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}"'),"Sign in")}${btn("Change email","restart")}` :
+    `<div class="tag" style="color:#175">Neighbourhood shopping</div><h2>Join your circle</h2>${options || "Sign-in is temporarily unavailable."}`;
+  root.innerHTML=`<div class="login"><div>${brand}<h1>Small orders.<br>Shared deliveries.</h1><p>Find people nearby who need a few things too. Fill a cart together and split the bill.</p>${art}</div>${card(content)}</div>`;
   icons();
 }
 function applySelection(){
   if(!S.circles.some(g=>g.id===gid && g.member))gid=S.circles.find(g=>g.member)?.id || "";
   G=S.circles.find(g=>g.id===gid);
   O=S.orders.find(o=>o.id===oid);
+  if(oid && !O?.joined){O=undefined;}
   if(oid && !O){oid=room="";page="Orders"}
+  if(O?.excluded){room=reply="";msgs=[];}
   if(room && !oid && !G?.allowed){room="";page="Home"}
 }
 function editing(){
@@ -147,9 +159,10 @@ function editing(){
 async function refresh(quiet=false, signal){
   const ticket=generation;
   const [data,chatData]=await Promise.all([
-    api("state",{},signal), room ? api("messages",{},signal):null
+    api("state",{},signal), room ? api("messages",{},signal).catch(e=>{if(e.status===403||e.status===404)return {denied:true,messages:[]};throw e}):null
   ]);
   if(ticket!==generation || (quiet && (busy || document.hidden)))return;
+  if(chatData?.denied){room=reply="";msgs=[];page="Orders";quiet=false;toast("Chat access has changed.");}
   if(quiet && editing()){
     if(room && chatData && !dlg.open && $(".chat")){
       msgs=chatData.messages;
@@ -161,6 +174,7 @@ async function refresh(quiet=false, signal){
     }
     return;
   }
+  if(M && M.id!==data.me.id){location.replace("/");return;}
   S=data;M=S.me;offset=S.server-Date.now();
   applySelection();
   if(room && chatData)msgs=chatData.messages;
@@ -218,7 +232,8 @@ function home() {
  }</div><div><h2>Item requests</h2>${card(G?.requests?.length ? G.requests.map((r) => `<div class="entry"><b>${esc(r.label)}</b><p>${esc(r.name)} · ${esc(r.store)} · up to ${money(r.max)}</p><small>${esc(r.slot)} · by ${time(r.until)}</small>${actions(btn("Start cart", "newOrder", "plus", "alt", r.store), r.uid === M.id || G.owner ? btn("Remove", "removeRequest", "", "plain", r.id) : "")}</div>`).join("") : "<p>Need just one thing?</p><small>Post a request here and get an alert when a nearby cart opens for your store.</small>")}</div></div>`;
 }
 function orderCard(o) {
-  let c = o.currency || G.currency;
+  if(o.excluded)return card(row("<h3>"+esc(o.store)+" · Excluded</h3>",btn("Review balance","view","arrow-right","",o.id)));
+  let c = o.currency || G?.currency || "INR";
   return card(
     row(
       `<h3>${ic("shopping-basket")} ${esc(o.store)}</h3>`,
@@ -312,6 +327,9 @@ function detail() {
     pickup = s === "Pickup",
     placed = pickup || s === "Placed",
     a = (t, k, i = "", c = "alt", v = "") => btn(t, k, i, c, v);
+  if(o.excluded)return row(a("Orders","nav","arrow-left","plain","Orders"),badge("Excluded"))+card(
+    "<h2>"+esc(o.store)+"</h2><p>Your items were removed. Refund outstanding: "+money(p.paid)+"</p>"+
+    actions(p.refunding?a("Confirm refund received","refundOk"):"",s!=="Closed"?(p.issue?a("Resolve my issue","resolve"):a("Dispute","issue")):"",a("Contact reviewer","report","","alt",o.id)));
   let lines = o.lines
     .map(
       (l) =>
@@ -620,6 +638,7 @@ async function run(a, v = "", d = null) {
   }
   if (a === "verify") {
     await api(a, { ...auth, ...d });
+    auth={};
     page = invite ? "Circles" : "Home";
     return refresh();
   }
@@ -866,7 +885,7 @@ async function run(a, v = "", d = null) {
     return;
   if (a === "approve") {
     let p = O.people[M.id],
-      cap = O.lines.reduce((s, l) => s + l.max, 0);
+      cap = O.lines.filter(l=>l.uid===M.id).reduce((s, l) => s + l.max, 0);
     if (p.due > cap) {
       if (!confirm("Above your limit. Approve " + money(p.due) + " anyway?"))
         return;
@@ -947,11 +966,13 @@ async function run(a, v = "", d = null) {
     return;
   }
   if (a === "join" || r.gid) {
+    const invited=!!invite;
+    if(a==="join" && invite){invite=null;history.replaceState(null,"",location.pathname);}
     gid = localStorage.gid = r.gid || v;
     page = "Home";
     if (
       a === "join" &&
-      S.circles.find((g) => g.id === v)?.policy === "Approval"
+      !invited && S.circles.find((g) => g.id === v)?.policy === "Approval"
     ) {
       toast("Membership requested");
       page = "Circles";
@@ -986,6 +1007,10 @@ async function act(a,v,d,button){
   try {
     await run(a,v,d);
   }catch(e){
+    if(e.status===409){
+      dlg.close();
+      await refresh().catch(()=>{});
+    }
     toast(e.name==="TimeoutError"?"Connection timed out. Refresh to check the result before retrying.":e.message);
   }finally{
     clearTimeout(timer);
@@ -1006,6 +1031,9 @@ document.onsubmit=e=>{
  const t=e.target;
  act(t.dataset.action,t.dataset.v,Object.fromEntries(new FormData(t)),e.submitter||t.querySelector("button"));
 };
+window.addEventListener("online",()=>{if(S)syncView();else location.reload()});
+window.addEventListener("offline",()=>toast("Offline. Wait for connection before submitting."));
+document.addEventListener("visibilitychange",()=>{if(!document.hidden && !busy)syncView()});
 refresh().catch((e) => {
   login();
   if(new URLSearchParams(location.search).has("google_error")){history.replaceState(null,"",location.pathname);toast("Google sign-in failed. Use a verified Gmail account and try again.");}
