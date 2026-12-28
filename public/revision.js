@@ -1,1 +1,1 @@
-window.ccRevision="2026-12-28-v4";window.ccAuth={"google":false,"otp":true,"testSender":false};
+window.ccRevision="2026-12-28-v5";window.ccAuth={"google":false,"otp":true,"testSender":false};
