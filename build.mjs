@@ -1,3 +1,4 @@
+import {signInOrigin} from './lib/origin.mjs';
 import { copyFile } from "node:fs/promises";
 await copyFile("node_modules/lucide/dist/umd/lucide.min.js", "public/icons.js");
 import {readFile,writeFile} from 'node:fs/promises';
@@ -20,7 +21,7 @@ if(process.env.VERCEL_ENV==='production'){
  if(!google && !otp)throw Error('Configure Google sign-in or a working OTP sender before deploying.');
  if(!process.env.DATABASE_URL || !(process.env.APP_SECRET?.length>=32))throw Error('Check DATABASE_URL and APP_SECRET.');
 }
-await writeFile('public/revision.js','window.ccRevision='+JSON.stringify(revision)+';window.ccAuth='+JSON.stringify({google,otp,testSender})+';')
+await writeFile('public/revision.js','window.ccRevision='+JSON.stringify(revision)+';window.ccAuth='+JSON.stringify({google,otp,testSender,home:process.env.VERCEL && google ? signInOrigin(process.env.APP_ORIGIN) : null})+';')
 for(const [slug,title] of [['privacy','Privacy policy'],['terms','Terms of use']]){
 const body=await readFile('legal/'+slug+'.html','utf8')
 await writeFile('public/'+slug+'.html',`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · GateBasket</title><link rel="stylesheet" href="/style.css"></head>

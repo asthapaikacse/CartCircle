@@ -41,9 +41,9 @@ test('mock OAuth roundtrip, invite, replay, two accounts, duplicate request, lim
  t.after(()=>global.localDb.close());
  const handle=(await import('../api/cart.js')).default;
  const host='cartcircle-n5cs.vercel.app';
- function call(action,data={},cookie='',url='',origin='http://'+host){
+ function call(action,data={},cookie='',url='',origin='http://'+host,requestHost=host){
    return new Promise(resolve=>{
-    const headers={};handle({method:url?'GET':'POST',url,headers:{host,cookie,origin,'x-cartcircle':'1'},body:{action,key:id(),...data}},{
+    const headers={};handle({method:url?'GET':'POST',url,headers:{host:requestHost,cookie,origin,'x-cartcircle':'1'},body:{action,key:id(),...data}},{
       setHeader(k,v){headers[k]=v},end(body){resolve({status:this.statusCode||200,headers,data:body?JSON.parse(body):null})}
     });
    });
@@ -62,6 +62,10 @@ test('mock OAuth roundtrip, invite, replay, two accounts, duplicate request, lim
    return response.headers;
  }
  assert.equal((await call('googleStart',terms,'','','https://other.example')).status,403);
+ const alias=await call('googleStart',terms,'','','http://preview.example','preview.example');
+ assert.equal(alias.data.url,'https://'+host+'/?invite='+invite);
+ assert.equal(alias.headers['Set-Cookie'],undefined);
+ process.env.APP_ORIGIN=' https://'+host+'/ ';
  const a=await sign('alice'), b=await sign('bob');
  assert.equal(a.Location,'/?invite='+invite);
  const ca=a['Set-Cookie'][1].split(';')[0],cb=b['Set-Cookie'][1].split(';')[0];

@@ -1,3 +1,4 @@
+import {signInOrigin} from '../lib/origin.mjs';
 import {notificationRecipients} from "../lib/settlement.mjs";
 import {beginGoogle,readGoogle,googleIdentity} from "../lib/google.mjs";
 import {revision} from "../lib/legal.mjs";
@@ -643,12 +644,10 @@ async function limit(k, max, sec, now) {
   );
 }
 function publicOrigin(){
-  const origin=env.APP_ORIGIN || 'https://cartcircle-n5cs.vercel.app';
-  ok(/^https:\/\/[a-z0-9.-]+$/i.test(origin),'Check APP_ORIGIN',503);
-  return origin;
+  return signInOrigin(env.APP_ORIGIN);
 }
 function googleConfig(req){
-  ok('https://'+req.headers.host===publicOrigin(),'Use the main GateBasket website to sign in',403);
+  ok('https://'+req.headers.host.toLowerCase()===publicOrigin(),'Restart sign-in on GateBasket.',403);
   ok(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.APP_SECRET?.length>=32,'Google sign-in is not configured',503);
   return {clientId:env.GOOGLE_CLIENT_ID,clientSecret:env.GOOGLE_CLIENT_SECRET,secret,redirectUri:publicOrigin()+'/api/cart'};
 }
@@ -740,6 +739,12 @@ async function handler(req, res) {
   if(a==='googleStart'){
     ok(b.terms===revision && b.privacy===revision,'Review the current terms and privacy notice before continuing.');
     await limit('google:'+ (req.headers['x-vercel-forwarded-for']||'local'),30,900,now);
+    // An alias cannot share the OAuth state cookie with the callback host.
+    if ('https://'+req.headers.host.toLowerCase() !== publicOrigin()) {
+      const home = new URL(publicOrigin());
+      if (b.invite) home.searchParams.set('invite', b.invite);
+      return {url: home.href};
+    }
     const g=beginGoogle(googleConfig(req),revision,now,b.invite||null);
     res.setHeader('Set-Cookie',googleCookie(g.cookie,600));
     return {url:g.url};

@@ -132,13 +132,20 @@ function agreementFields(){
  <label class="choice"><input type="checkbox" name="privacy" required value="${window.ccRevision}"><span>I have read the <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a> and agree to the use of my account and activity data to sign me in, coordinate orders and keep the service secure. Location and push alerts are optional.</span></label>`;
 }
 function login(pin) {
-  const {google,otp,testSender}=window.ccAuth;
+  const {google,otp,testSender,home}=window.ccAuth;
+  if (google && home && location.origin !== home) {
+    const target = new URL(home);
+    if (invite) target.searchParams.set("invite", invite);
+    root.innerHTML = `<div class="login"><div>${brand}<h1>Small orders.<br>Shared deliveries.</h1>${art}</div>${card(`<h2>Sign in to GateBasket</h2><p>This link opened a different address. Continue on GateBasket to sign in with Google.</p><a href="${esc(target.href)}" style="display:block;padding:16px;background:#105d49;color:white;text-align:center;border-radius:12px;font-weight:700">Open GateBasket</a>`)}</div>`;
+    icons();
+    return;
+  }
   const emailForm=form("login",field("name","Display name","","text",true,'maxlength="35"')+field("email","Email address","","email")+agreementFields(),"Send sign-in code");
   const email=otp ? (testSender ? "<p>Email codes are limited to the operator during testing.</p>" : "")+emailForm : "";
   const options=(google ? '<p>Use a verified Gmail account. Your Google name becomes your display name on first sign-in.</p>'+form("googleStart",agreementFields(),"Continue with Google") : "")+
     (google && otp ? '<details class="pad"><summary>Sign in with an email code</summary>'+email+'</details>' : email);
   const content=pin!==undefined ? `<h2>Check your email</h2><p>Enter the code for ${esc(auth.email)}.</p>${pin?badge("Local demo code: "+pin):""}${form("verify",field("pin","Six-digit code","","text",true,'autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}"'),"Sign in")}${btn("Change email","restart")}` :
-    `<div class="tag" style="color:#175">Neighbourhood shopping</div><h2>Join your circle</h2>${options || "Sign-in is temporarily unavailable."}`;
+    `<div class="tag" style="color:#175">Neighbourhood shopping</div><h2>Join your GateBasket circle</h2>${options || "Sign-in is temporarily unavailable."}`;
   root.innerHTML=`<div class="login"><div>${brand}<h1>Small orders.<br>Shared deliveries.</h1><p>Find people nearby who need a few things too. Fill a cart together and split the bill.</p>${art}</div>${card(content)}</div>`;
   icons();
 }
