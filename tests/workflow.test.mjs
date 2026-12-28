@@ -66,14 +66,12 @@ test("three accounts, one out of range, settlement and pickup", async () => {
     far = await user("Far", 30.02);
   gid = (
     await h("create", {
-      lat: 30,
-      lng: 75,
       radius: 300,
       name: "Green Park",
       area: "India",
       pickup: "Gate",
       rules: "Be kind",
-      access: "Open",
+
       currency: "INR",
       tz: "Asia/Kolkata",
       policy: "Open",
@@ -86,6 +84,7 @@ test("three accounts, one out of range, settlement and pickup", async () => {
   await m("join",{},true)
   await m("loc",{point:{lat:30,lng:75,radius:300,err:8}})
   await m("join");
+  assert.equal((await m("state")).circles[0].pickup,"Gate");
   let who = (await m("state")).me.id;
   await m("send", { body: "Hi" });
   assert.equal((await h("messages")).messages.length, 1);

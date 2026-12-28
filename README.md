@@ -13,7 +13,7 @@ Wait for the server to print its URL and open http://127.0.0.1:3000. If PowerShe
 
 ### Reproduce the ₹20 example
 
-1. In a normal browser window, use a test name and email such as host@example.test. Read the terms and privacy notice and confirm both boxes before requesting a code. Enter the six digits displayed above the input. Choose Check in → Use demo campus. Create an open circle with a public gate, area and access instructions. Keep the prefilled demo coordinates. For real groups use the landmark’s actual public coordinates.
+1. In a normal browser window, use a test name and email such as host@example.test. Read the terms and privacy notice and confirm both boxes before requesting a code. Enter the six digits displayed above the input. Choose Check in → Use demo campus. Create an open circle with a public gate, area and access instructions. Type any public pickup name. For real groups check in while at the landmark. The server saves the rounded check-in as the centre. Community chat shows the current circle point and order chat shows the point saved when that order was created. The bot reminder appears once per view without adding posts to history.
 2. Start a Blinkit order with target 200, at least two seats, and a cutoff earlier than the pickup window. Add groceries worth 180, quantity 1, maximum 190. Prices are totals for the entire line.
 3. Open a private window with a second email. Use the same demo campus, join the circle and review the order. Confirm overlapping availability. Add milk for 20 with a maximum of 25. Keep both check-ins fresh. A new group may take 10 seconds to appear.
 4. Refresh the organiser’s order. Lock the cart. Enter actual line prices, 0 discount, 6 fees and 206 total. Enter a fictional recipient in the demo. Check that shares are 183 and 23. Both users approve. The buyer records a simulated transfer reference. The organiser confirms it. Do not send real money during testing.
@@ -69,4 +69,3 @@ Official references for review:
 - https://www.indiacode.nic.in/bitstream/123456789/22037/1/a2023-22.pdf
 - https://www.meity.gov.in/static/uploads/2025/11/c56ceae6c383460ca69577428d36828b.pdf
 - https://consumeraffairs.gov.in/public/upload/admin/cmsfiles/whatsnews/New_Consumer_Protection_Act%2C_2019_-_FAQ_whatsnews.pdf
-"# CartCircle" 

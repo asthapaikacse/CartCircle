@@ -451,3 +451,6 @@ a {
 .legal{max-width:760px;margin:0 auto;padding:34px 0 70px;font-size:16px;line-height:1.7}
 .legal h2{margin:28px 0 6px}.legal h1{margin:24px 0 12px}.legal a{overflow-wrap:anywhere}
 .legal .card{margin:22px 0}.legal p{margin:0 0 16px}
+.pickup-bot{display:flex;gap:12px;background:#e5f4de;border-radius:14px;padding:14px;margin:0 0 16px;overflow-wrap:anywhere}
+.pickup-bot svg{margin-top:3px;color:var(--green)}
+.pickup-bot b{font-size:13px;color:var(--green)}

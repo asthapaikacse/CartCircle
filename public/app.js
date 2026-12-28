@@ -16,8 +16,7 @@ let S,
   msgs = [],
   reply = "",
   offset = 0,
-  filter = "",
-  point;
+  filter = "";
 const esc = (v) =>
     String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";"),
   ic = (n) => (n ? `<i data-lucide="${n}"></i>` : ""),
@@ -135,7 +134,7 @@ async function refresh() {
   S = data;
   M = S.me;
   offset = S.server - Date.now();
-  if(!(M.exp>S.server)) point=null;
+
   if (!S.circles.some((g) => g.id === gid && g.member))
     gid = S.circles.find((g) => g.member)?.id || "";
   G = S.circles.find((g) => g.id === gid);
@@ -419,8 +418,9 @@ function chat() {
       ),
     ) +
     card(
+      `<aside class="pickup-bot" role="status">${ic("bot")}<div><b>CartCircle Bot</b><div>Pickup point is: <strong>${esc(O ? O.pickup : G?.pickup) || "Please confirm in chat"}</strong></div></div></aside>` +
       btn("Earlier messages", "earlier") +
-        `<div class="chat">${msgs.map((m) => `<div class="bubble ${m.uid === M.id ? "mine" : ""}"><b>${esc(m.name)}</b> <small>${time(m.stamp)}</small><br><small>${esc(m.reply)}</small><p>${esc(m.body)}</p>${actions(btn("Reply", "reply", "", "plain", m.id), m.uid !== M.id ? btn("Block", "block", "", "plain", m.uid) + btn("Report", "report", "", "plain", room + "/" + m.id) : "", G?.owner && !O ? btn("Delete", "removePost", "", "warn", m.id) : "")}</div>`).join("") || empty("No messages yet.")}</div>` +
+        `<div class="chat">${msgs.map((m) => `<div class="bubble ${m.uid === M.id ? "mine" : ""}"><b>${esc(m.name)}</b> <small>${time(m.stamp)}</small><br><small>${esc(m.reply)}</small><p>${esc(m.body)}</p>${actions(btn("Reply", "reply", "", "plain", m.id), m.uid !== M.id ? btn("Block", "block", "", "plain", m.uid) + btn("Report", "report", "", "plain", room + "/" + m.id) : "", G?.owner && !O ? btn("Delete", "removePost", "", "warn", m.id) : "")}</div>`).join("") || ""}</div>` +
         form(
           "send",
           '<small id="reply">' +
@@ -511,11 +511,10 @@ function fields(a, v) {
       return (
         field("name", "Circle name") +
         field("area", "City, country, postcode or campus", M.area) +
-        field("pickup", "Public meeting point (never your room)") +
-        "<p>Enter the public landmark coordinates. Only use your current coordinates if standing at that landmark.</p>" +
-        field("lat", "Latitude", point?.lat, "number", true, 'step="any"') +
-        field("lng", "Longitude", point?.lng, "number", true, 'step="any"') +
-        field("access", "Gate, building, opening hours and step-free access") +
+        field("pickup", "Enter pickup point", "", "text", true, 'placeholder="Main gate, canteen or library steps" maxlength="150"') +
+        "<p class='sub'>Pick a public place. Everyone in the circle will see this name in chat.</p>" +
+        field("access", "Access details (optional)", "", "text", false, 'placeholder="East entrance, open until 9 pm" maxlength="160"') +
+        "<p class='sub'>Create the circle at the pickup point. We save your approximate check-in location for nearby matching.</p>" +
         field(
           "rules",
           "Community rules",
@@ -714,24 +713,28 @@ async function run(a, v = "", d = null) {
     return run("view", v);
   }
   if (a==="clearLocation"){
-    await api(a);point=null;room="";dlg.close();await refresh();toast("Current check-in cleared.");return
+    await api(a);room="";dlg.close();await refresh();toast("Current check-in cleared.");return
+  }
+  if(a==="create" && !d && !(M.exp>now())) {
+    return run("location","create");
   }
   if (a === "location")
     return modal(
-      "Nearby only",
+      v==="create"?"Check in at the pickup point":"Nearby only",
       "<p>Choosing current location sends one GPS reading and its accuracy to CartCircle for five minutes of local matching. You can use an on-site code instead, or skip check-in. Clear your check-in at any time. A public pickup point you create is stored separately.</p>" +
         (M.exp>now()?btn("Clear check-in","clearLocation"):"") +
-        form("gps", radios(), "Use current location") +
-        (S.local ? btn("Use demo campus", "demo", "map-pin") : "") +
+        form("gps", radios(), "Use current location",v) +
+        (S.local ? btn("Use demo campus", "demo", "map-pin","alt",v) : "") +
         "<details><summary>Use an on-site code</summary>" +
         form(
           "zone",
           field("zone", "Zone ID") + field("pin", "Current code") + radios(),
-          "Check in",
+          "Check in",v,
         ) +
         "</details>",
     );
   if (["demo", "gps", "zone"].includes(a)) {
+    let point;
     if (a === "gps") {
       let { coords: c } = await new Promise((res, rej) =>
         navigator.geolocation.getCurrentPosition(res, rej, {
@@ -747,14 +750,16 @@ async function run(a, v = "", d = null) {
         radius: +d.radius,
       };
     }
-    if(a==="zone")point=null;
+
     if (a === "demo")
       point = { lat: 30.354, lng: 76.362, err: 10, radius: 300 };
     await api("loc", a === "zone" ? { ...d, radius: +d.radius } : { point });
     dlg.close();
     page = "Circles";
     oid = room = "";
-    return refresh();
+    await refresh();
+    if(v==="create")return run("create");
+    return;
   }
   if (a === "export") {
     let link = document.createElement("a");
@@ -826,7 +831,7 @@ async function run(a, v = "", d = null) {
       d.override = true;
     }
   }
-  for (let k of ["qty", "limit", "radius", "lat", "lng", "minutes"])
+  for (let k of ["qty", "limit", "radius", "minutes"])
     if (k in d) d[k] = Number(d[k]);
   for (let k of [
     "total",

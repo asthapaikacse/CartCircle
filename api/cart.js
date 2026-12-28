@@ -207,10 +207,12 @@ async function main(q, b, user, now) {
     return {};
   }
   if (a === "create") {
-    let zone = { lat: b.lat, lng: b.lng, radius: b.radius, err: 0 };
+    ok(fresh(l), "Check in at the pickup point and try again.");
+    // Round the stored centre and account for rounding in the radius check.
+    const zone = {lat: +l.lat.toFixed(4), lng: +l.lng.toFixed(4), radius:b.radius, err:8};
     ok(
       locValid(zone) && fresh(l) && near(l, zone),
-      "Choose a nearby public pickup point",
+      "Check in again with better location accuracy or select a wider radius",
     );
     ok(["Open", "Approval", "Hidden"].includes(b.policy));
     let currency = str(b.currency, 3).toUpperCase();
@@ -225,7 +227,7 @@ async function main(q, b, user, now) {
       area: str(b.area),
       pickup: str(b.pickup, 150),
       rules: str(b.rules, 400),
-      access: str(b.access, 160),
+      access: str(b.access, 160,false)||"Public pickup",
       currency,
       policy: b.policy,
       zone,
