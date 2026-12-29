@@ -168,7 +168,8 @@ async function main(q, b, user, now) {
   }
   if (a === "export") {
     return {
-      user: { id: u, name, email, area: f.area, agreement:f.agreement },
+      user: { id: u, name, email, area: f.area, agreement:f.agreement, favourites:f.favourites||[] },
+      comparisons:await q("select cart,total from solo_quotes where uid=$1",[u]),
       messages: (await q("select id::text as id,room,uid,name,body,stamp,reply from messages where uid=$1", [u])).map(messageRow),
       orders: (await q("select d from carts where d->'people' ? $1", [u])).map(
         (r) => project(r.d, u),
@@ -305,7 +306,7 @@ async function main(q, b, user, now) {
           banned: g.banned,
         });
       if(member){
-        item.members=g.members;
+        if(!b.light || owner || b.payments===true)item.members=g.members;
         item.pickup=g.pickup;
         item.requests=g.requests.filter(r=>r.until>now && g.members[r.uid] && !f.block?.includes(r.uid));
         if(g.id===b.gid) active=g;
@@ -316,6 +317,17 @@ async function main(q, b, user, now) {
       "select d from carts where d->>'status'<>'Closed' and d->'people' ? $2 union all (select d from carts where g=$1 and d->>'status'='Open' and not (d->'people' ? $2) and (d->>'until')::bigint>$3 order by updated desc limit 100)",
       [active?.id || "", u,now],
     );
+    const closed=`d->>'status'='Closed' and coalesce(d->>'outcome','Completed')='Completed'
+       and not (d->'history' @> '[{"a":"cancel"}]'::jsonb or d->'history' @> '[{"state":"Cancelled"}]'::jsonb)`;
+    const hosts=[...new Set(rows.filter(x=>!x.d.people[u]?.removed).map(x=>x.d.host))];
+    const hosted=new Map(hosts.length?(await q(`select d->>'host' as host,count(*)::int as n from carts
+      where ${closed} and d->>'host'=any($1::text[]) group by d->>'host'`,[hosts])).map(x=>[x.host,x.n]):[]);
+    const stats=b.profileStats===true?await q(`select d->>'currency' as currency,count(*)::int as orders,
+       sum(coalesce((d->'people'->$1->>'due')::bigint,0)) as spent,
+       count(s.total)::int as compared, sum(s.total-(d->'people'->$1->>'due')::bigint) as saved
+       from carts c left join solo_quotes s on s.cart=c.id and s.uid=$1
+       where ${closed} and d->'people' ? $1 and coalesce(d->'people'->$1->>'removed','false')<>'true'
+       group by d->>'currency'`,[u]):undefined;
     let orders = [];
     for (let { d: o } of rows) {
       if (!o.people[u]) {
@@ -329,7 +341,12 @@ async function main(q, b, user, now) {
           ["due:"+o.id+":"+o.version+":"+u,o.deadline+86400000]);
         if(sent.length)await notify(q,[u],o.store+" · Payment window closes within 5 minutes. Review your balance in Orders.");
       }
+      if(buyer && !buyer.removed && !buyer.collected && o.status==="Placed" && o.etaAt>now && o.etaAt-now<=600000){
+        const once=await q("insert into attempts values($1,$2) on conflict do nothing returning k",["pickup:"+o.id+":"+o.etaAt+":"+u,o.etaAt+86400000]);
+        if(once.length)await notify(q,[u],o.store+" · Pickup soon. Check the latest arrival time before leaving.");
+      }
       let view = project(o, u);
+      if(!view.excluded)view.hosted=hosted.get(o.host)||0;
       if(view.joined) view.needsSettlement=Object.values(o.people).some(p=>p.issue||p.sent||p.pending||p.refunding||p.attempt||p.paid>p.due);
       if (view.joined && o.until <= now && o.status === "Open")
         view.expired = true;
@@ -338,7 +355,7 @@ async function main(q, b, user, now) {
     // Separate private history so active carts cannot crowd completed orders out.
     const outcome=b.orderFilter??"All",page=num(b.orderPage??0,100000);
     ok(["All","Completed","Expired","Excluded","Cancelled"].includes(outcome));
-    const completedRows = await q(
+    const completedRows = b.light===true ? [] : await q(
       `select d,updated from carts where d->>'status'='Closed' and d->'people' ? $1 and
        ($2::text='All' or $2=case when d->>'outcome'='Expired' then 'Expired'
        when d->>'outcome'='Cancelled' or d->'history' @> '[{"a":"cancel"}]'::jsonb or d->'history' @> '[{"state":"Cancelled"}]'::jsonb then 'Cancelled'
@@ -347,7 +364,7 @@ async function main(q, b, user, now) {
     const completedOrders = completedRows.slice(0,20).map(({d:o,updated}) => completedSummary(o,u,updated)).filter(Boolean);
     return {
       ...(b.payments===true?{payments:await balances(q,u,b.historyPage)}:{}),
-      completedOrders,
+      stats,completedOrders,
       orderFilter:outcome,orderPage:page,completedMore: completedRows.length > 20,
       me: {
         id: u,
@@ -368,14 +385,14 @@ async function main(q, b, user, now) {
         "select * from inbox where uid=$1 order by id desc limit 40",
         [u],
       ),
-      reviews: reviewer ? await q(
+      reviews: reviewer && !b.light ? await q(
         `select c.id as oid,c.g as gid,c.d->>'store' as store,(c.d->>'rev')::int as rev,
          m.key as who,m.value->>'name' as buyer,m.value->>'issue' as issue
          from carts c cross join lateral jsonb_each(c.d->'people') m
          where c.d->>'status'!='Closed' and not (c.d->'people' ? $1)
          and c.d->>'host'<>$1 and coalesce(m.value->>'issue','')<>''
          order by c.updated,c.id,m.key limit 100`,[u]) : [],
-      cases: await q(
+      cases: b.light ? [] : await q(
         "select * from cases where uid=$1 or $2::boolean order by stamp desc limit 50",
         [u, admin],
       ),
@@ -384,7 +401,7 @@ async function main(q, b, user, now) {
   let g = (
     await q(
       "select d from circles where id=$1" +
-        (a === "messages" ? "" : " for update"),
+        (a === "messages" ? "" : ["send","pickupSignal","pickupReply","confirmTime","compareSolo","favourite","item","remove","approve","startTransfer","sent","received","joinOrder"].includes(a) ? " for share" : " for update"),
       [b.gid],
     )
   )[0]?.d;
@@ -398,6 +415,12 @@ async function main(q, b, user, now) {
   };
   const localOnly = () =>
     ok(member && !g.banned[u], "Join this circle first", 403);
+  if(a==="favourite"){
+    localOnly();
+    const pins=new Set(f.favourites||[]);
+    if(b.pinCircle===true){ok(pins.size<30,"Unpin another circle first.");pins.add(g.id)}else pins.delete(g.id);
+    f.favourites=[...pins];await save();return {};
+  }
   if (a === "join") {
     ok(!member && !g.banned[u], "Membership unavailable");
     const invited = g.invite && b.invite===g.invite && g.inviteUntil>now;
@@ -428,6 +451,7 @@ async function main(q, b, user, now) {
       delete g.invite;
     }
     delete g.members[u];
+    f.favourites=(f.favourites||[]).filter(i=>i!==g.id);await save();
     return write();
   }
   if (
@@ -524,6 +548,12 @@ async function main(q, b, user, now) {
       rev: 0,
       history: [],
     };
+    if(b.repeatId){
+      const prev=(await q("select d from carts where id=$1 and g=$2 and d->>'status'='Closed' and d->'people' ? $3",[str(b.repeatId,60),g.id,u]))[0]?.d;
+      ok(prev && prev.currency===g.currency && completedSummary(prev,u,0)?.outcome==="Completed","Choose a completed order from this circle.",403);
+      o.lines=prev.lines.filter(l=>l.uid===u).map(l=>({uid:u,id:id(),label:l.label,qty:l.qty,total:l.total,max:Math.max(l.max||0,l.total),sub:"None",link:""}));
+      ok(o.lines.length,"No saved items to repeat.");
+    }
     const existing=await duplicate(q,g.id,o.store,now);
     if(existing && existing!==b.confirmDuplicate)return {duplicate:existing};
     await audit(q,o.id,u,"newOrder",now,{to:o.status});
@@ -589,6 +619,13 @@ async function main(q, b, user, now) {
   }
   ok(o);
   ok(o.status!=="Closed" && !(archiveReason(o,now)==="Expired"),"Order closed or expired. Check Account for history.",409);
+  if(["pickupSignal","pickupReply","compareSolo"].includes(a))localOnly();
+  if(a==="compareSolo"){
+    ok(o.people[u] && !o.people[u].removed && o.status==="Collecting" && o.version && o.rev===b.rev,"Refresh to compare your current share.",409);
+    const solo=num(b.solo,100000000,1);
+    await q("insert into solo_quotes values($1,$2,$3) on conflict(uid,cart) do update set total=excluded.total",[u,o.id,solo]);
+    return {gap:solo-o.people[u].due};
+  }
   if(a==="reviewDispute"){
     ok(reviewer && !o.people[u] && o.host!==u,"An independent reviewer is required.",403);
     ok(o.rev===b.rev,"The order changed. Review the latest case.",409);
@@ -663,7 +700,9 @@ async function main(q, b, user, now) {
     delete o.people[u].caseId;
   }
   await q("update carts set d=$1,updated=$2 where id=$3", [o, now, o.id]);
-  if (!["item", "remove","startTransfer","resetTransfer"].includes(a))
+  if(a==="pickupSignal")await notify(q,[o.host],o.store+" · "+name+(b.signal==="coming"?" is on the way to pickup.":" requests 10 extra minutes for pickup."));
+  else if(a==="pickupReply")await notify(q,[b.who],o.store+" · Pickup extension "+(b.signal==="accept"?"accepted (+10 min).":"declined. Contact the organiser."));
+  else if (!["item", "remove","startTransfer","resetTransfer"].includes(a))
     await notify(
       q,
       notificationRecipients(o,a,b.who,u),
@@ -882,6 +921,7 @@ async function handler(req, res) {
   let [type, max, period] =
     a === "send"
       ? ["chat" + (b.oid || b.gid), 20, 60]
+      : ["pickupSignal","pickupReply","favourite","compareSolo"].includes(a) ? [a+":",a==="pickupSignal"?6:30,60]
       : a === "create" ? ["circle"+uid, 8,3600]
       : a === "export" ? ["export"+uid, 5,3600]
       : a === "peerCreate" ? ["peerCreate",10,3600]

@@ -1,7 +1,16 @@
 // Local help only. No request, persistence, community chat or payment commands.
 function gateAnswer(input,ctx={}){
- const q=input.toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+ const q=input.toLowerCase().replace(/['’]/g,"").replace(/[^a-z0-9]+/g," ").trim()
+  .replace(/\b(whre|wher|wheres|whr|were is)\b/g,"where")
+  .replace(/\b(ordr|oder|ordar|orderr)\b/g,"order")
+  .replace(/\b(statsu|staus|stauts|statuz)\b/g,"status")
+  .replace(/\b(kaha|kidhar|kha)\b/g,"kahan");
  const reply=(text,section)=>({text,section:ctx.signed?section:undefined});
+ if(/^(hi+|he+y+|hello+|hlo|hola|namaste|namaskar|good (morning|evening|afternoon))( there| bot| gatebasket| ji)?$/.test(q))
+  return reply(ctx.signed?"Hi! I can help you check an order, find your pickup point or understand a payment. Try “Where is my order?” or “Pickup kahan hai?”":"Hi! I’m the GateBasket helper. Ask me how to sign in, join a circle or start a shared order.");
+ if(/^(thank you|thanks+|thx|ty|shukriya|dhanyavad|thank u)( so much| a lot| bot)?$/.test(q))return reply("You’re welcome! Is there anything else you need?");
+ if(/^(bye|goodbye|see you|ok|okay|done|great|got it)$/.test(q))return reply("See you! Tap the robot any time you need help.");
+ if(/^(how are you|how r u|who are you|what can you do|help|menu)$/.test(q))return reply("I’m GateBasket’s built-in helper. Try “Order status”, “When will it arrive?”, “Where do we meet?” or “How do I pay?”");
  if(/\b(delete|erase|remove|close) (my )?(account|profile)\b/.test(q))return reply("In Account, select Delete account. Resolve payments, close or withdraw from orders and leave your circles first. If you’re stuck, use New report.","Account");
  if(/\b(resolve|finish|close|settle|complete|clear)\b/.test(q)){
   const o=ctx.order;
@@ -27,16 +36,33 @@ function gateAnswer(input,ctx={}){
  if(/\b(qr|upi|scan|pay|payment|payments|owe|owed|paisa|paise)\b/.test(q))return reply("For a shared order, the organiser saves a UPI ID in Account → Receive money, then enters only the final bill. Choose Approve & show QR to see your own amount. Verify the recipient before paying. For a separate request, open Orders → Payments.","Orders");
  if(/\b(cost|fees|fee|share|discount|split|bill|price|amount)\b/.test(q))return reply("Enter the final bill once. Net savings are split by item value and net extras equally among shoppers with items. The QR also deducts confirmed payments. Review the quote before approving.","Orders");
  if(/\b(history|past|previous|completed|expired|cancelled|canceled|archive|old orders?)\b/.test(q))return reply("Account → Order history has filters for completed, cancelled, expired and excluded orders. Unresolved payments and pickups stay in Orders.","Account");
- if(/\b(pick ?up|collect|collection|meet|landmark|kahan)\b/.test(q)){
-  const point=ctx.order?.pickup || ctx.pickup;
-  return reply(point?"The pickup point for "+(ctx.order?.pickup?"this order":"your selected circle")+" is "+point+". Check the latest time in Orders.":"Open your circle chat to see the pickup reminder. The order also shows the agreed time and meeting point.",ctx.order?"Orders":"Circles");
- }
  if(/\b(cancel|withdraw|leave order)\b/.test(q))return reply("Open your order. Organisers can cancel before checkout. Buyers can withdraw while eligible. Resolve any payments first. If the store already has the order, check with the organiser.","Orders");
- if(/\b(stuck|placing|locked|status|my orders?|active|where is my order)\b/.test(q)){
-  const o=ctx.order;
-  const advice={Open:"Add your items before cutoff.",Locked:"The organiser can prepare a quote.",Collecting:"Review the quote and check any outstanding balance.",Placing:"Check the store before ordering again.",Placed:"Check the ETA with the organiser.",Pickup:"Meet at the public pickup point.",Cancelled:"Check for a pending refund."};
-  return reply(o?o.store+" is marked "+o.status+". "+(advice[o.status]||"Check the order details."):ctx.signed?"You have "+ctx.count+" active or unresolved orders in the current view. Open an order and ask again for its status.":"Sign in and open Orders to check your carts.","Orders");
+ const timing=/\b(eta|arrival|arrive|arriving|delivery time|how long|when|kab|kitni der|aayega|ayega|late)\b/.test(q);
+ const pickup=/\b(pick ?up|collect|collection|meet|landmark|meeting point|milna)\b/.test(q);
+ if(pickup){
+  const point=ctx.order?.pickup || ctx.pickup;
+  if(timing && ctx.order?.slot)return reply("Planned pickup · "+ctx.order.slot+(point?" at "+point:"")+". Confirm any changes with the organiser.");
+  return reply(point?"Meet at "+point+"."+(ctx.order?.slot?" Planned pickup · "+ctx.order.slot+".":" Confirm the time in group chat."):"Open your circle or order chat to see the agreed pickup point.","Circles");
  }
+ if(/\b(organiser|organizer|who ordered|who is buying|who placed)\b/.test(q) && ctx.order?.hostName)return reply("The organiser is "+ctx.order.hostName+". Use the order chat to coordinate pickup.");
+ if(/\b(cutoff|cut off|deadline|last time)\b/.test(q)){
+   const stop=ctx.order?.status==="Collecting"?ctx.order.deadline:ctx.order?.status==="Open"?ctx.order.until:null;
+   return reply(stop?"The "+(ctx.order.status==="Open"?"item cutoff":"payment deadline")+" is "+new Date(stop).toLocaleString()+".":"Open a cart to check the item cutoff or payment deadline.","Orders");
+ }
+ if(timing || /\b(stuck|placing|locked|status|my orders?|active|track|tracking|arrived|delivered|where .*order|where order|order .*where|order .*kahan|kahan .*order|order update|where is it|where is the delivery|order kab|is it here|is it ready|is it on the way|on the way|aa gaya|aa gya|what about mine|and now)\b/.test(q)){
+  const o=ctx.order;
+  if(!o){
+    if(!ctx.signed)return reply("Sign in and open Orders to check your carts.");
+    if(!ctx.count)return reply("I don’t see an active order in this view. Check Account → Order history for past orders.","Account");
+    return reply("I see "+ctx.count+" active or unresolved "+(ctx.count===1?"order":"orders")+". Open the one you mean in Orders and ask again.","Orders");
+  }
+  const advice={Open:"The cart is still open for items.",Locked:"Items are locked. The organiser prepares the bill next.",Collecting:"Members are approving their shares and settling payments.",Placing:"The organiser is checking out. The purchase is not confirmed yet.",Placed:"The organiser has recorded the purchase.",Pickup:"The organiser marked it as arrived.",Cancelled:"The order was cancelled. Check for outstanding refunds."};
+  const arrival=o.status==="Placed"?(o.etaAt?" Organiser’s ETA · "+when(o.etaAt)+".":o.eta?" Organiser’s ETA · "+o.eta+".":" No ETA has been shared."):"";
+  const point=o.pickup && o.status!=="Cancelled"?" Pickup · "+o.pickup+".":"";
+  const waiting=timing && ["Open","Locked","Collecting","Placing"].includes(o.status)?" There’s no confirmed arrival time yet.":"";
+  return reply((o.store||"Order")+" · "+o.status+". "+(advice[o.status]||"Check the order details.")+arrival+point+waiting+(o.status==="Placed"?" I can’t track the rider live.":""));
+ }
+ if(/\bkahan\b/.test(q))return reply(ctx.pickup?"Your circle meets at "+ctx.pickup+".":"Try “Where is my order?” or “Where is pickup?”");
  if(/\b(location|gps|nearby|radius|distance)\b/.test(q))return reply("GPS is optional. In Circles, use Manual search or My circles only. Nearby GPS uses a maximum of 900 m. Some chats require a fresh check-in or an on-site code.","Circles");
  if(/\b(chat|message|messages|reply)\b/.test(q))return reply("Select a joined circle, then Chat. For a location-based circle, check in first. Use Reply beneath a message to keep the conversation together.","Circles");
  if(/\b(circle|circles|group|community|join|invite|hostel)\b/.test(q))return reply("Open Circles and search for your hostel, PG or area. Choose Join, request approval, or create a circle with a public pickup point.","Circles");
@@ -52,8 +78,9 @@ document.addEventListener("DOMContentLoaded",()=>{
  panel.setAttribute("aria-labelledby","gate-title");
  document.body.append(panel);
  panel.addEventListener("close",()=>{panel.replaceChildren();trigger.focus()});
- trigger.onclick=()=>{
-  if(busy || dlg.open)return;
+ trigger.onclick=()=>window.gateHelp();
+ window.gateHelp=(initial="")=>{
+  if(busy || dlg.open || panel.open)return false;
   const user=M?.id;
   panel.innerHTML=`<div class="row"><h2 id="gate-title">Ask GateBasket</h2><button type="button" class="plain" aria-label="Close help">Close</button></div>
   <small>Built-in help · No AI service. Messages clear when you close.</small>
@@ -78,7 +105,10 @@ document.addEventListener("DOMContentLoaded",()=>{
     message("Leave out codes, contact details and payment references. Ask in general terms.");return;
    }
    message(value,true);
-   const answer=gateAnswer(value,{signed:!!user,uid:user,count:S?.orders.filter(o=>o.joined&&o.status!=="Closed").length||0,order:O?.joined&&!O.excluded?O:null,pickup:G?.member?G.pickup:null});
+   const active=(S?.orders||[]).filter(o=>o.joined&&!o.excluded&&o.status!=="Closed"&&(!room||o.gid===gid));
+   const selected=O?.joined&&!O.excluded?O:null;
+   const order=selected || (active.length===1 && !/\b(pick ?up|meet|collect|landmark)\b/i.test(value)?active[0]:null);
+   const answer=gateAnswer(value,{signed:!!user,uid:user,count:active.length,order,pickup:G?.member?G.pickup:null});
    const node=message(answer.text);
    if(answer.section){
     const go=document.createElement("button");
@@ -88,12 +118,14 @@ document.addEventListener("DOMContentLoaded",()=>{
    }
    log.scrollTop=log.scrollHeight;
   }
-  message("What would you like help with? Please leave out private details and payment codes.");
-  for(const label of user?["Resolve order","My orders","Pickup","QR payments","Refunds","History","Support"]:["Sign in","Join a circle","Start an order","Location","Support"]){
+  message(user?"Hi! Ask me about your order or pickup. Questions stay on this device. Leave out codes and private details.":"Hi! Ask how to sign in, join a circle or start a shared order.");
+  for(const label of user?["Order status","Resolve order","Pickup","QR payments","Refunds","History","Support"]:["Sign in","Join a circle","Start an order","Location","Support"]){
    const b=document.createElement("button");b.className="alt";b.textContent=label;b.onclick=()=>ask(label);panel.querySelector(".help-topics").append(b);
   }
   panel.querySelector("form").onsubmit=e=>{e.preventDefault();e.stopPropagation();ask(box.value)};
   panel.showModal();
+  if(initial && initial!=="Hi")ask(initial);
+  return true;
  };
  window.addEventListener("pagehide",()=>{if(panel.open)panel.close()});
 });

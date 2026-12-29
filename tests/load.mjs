@@ -88,14 +88,17 @@ await global.localDb.transaction(async (db) => {
   ]);
 });
 let users = ids.slice(1);
-let reads = await Promise.all(users.map((i) => call(i, "state")));
+for(const light of [false,true]){
+let reads = await Promise.all(users.map((i) => call(i, "state",{light})));
 assert(reads.every((r) => r.status === 200 && r.data.orders.length === 1));
 console.log(
-  "Local concurrent state reads:",
+  light?"Light concurrent state reads:":"Full concurrent state reads:",
   reads.length,
   "p95 ms:",
   Math.round(reads.map((r) => r.ms).sort((a, b) => a - b)[94]),
 );
+console.log("Response bytes per user",Math.round(reads.reduce((n,r)=>n+Buffer.byteLength(JSON.stringify(r.data)),0)/reads.length));
+}
 let writes = await Promise.all(
   users.map((i) => call(i, "joinOrder", { oid, rev: 0 })),
 );

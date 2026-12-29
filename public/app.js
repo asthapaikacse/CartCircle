@@ -35,7 +35,7 @@ const form = (a, html, label = "Save", v = "") =>
 const card = (html) => `<section class="card">${html}</section>`,
   row = (...h) => `<div class="row">${h.join("")}</div>`,
   actions = (...h) => `<div class="actions">${h.join("")}</div>`,
-  empty = (t) => `<div class="empty">${esc(t)}</div>`,
+  empty = (t) => `<div class="empty"><span>${ic("shopping-basket")}</span>${esc(t)}</div>`,
   badge = (t, g = false) =>
     `<span class="badge ${g ? "gold" : ""}">${esc(t)}</span>`;
 function icons() {
@@ -46,7 +46,7 @@ function modal(title, html) {
     row(`<h2>${esc(title)}</h2>`, btn("Close", "dismiss", "x", "plain")) +
     '<div class="pad"></div>' +
     html;
-  dlg.showModal();
+  dlg.showModal();dlg.scrollTop=0;
   icons();
 }
 function toast(t) {
@@ -91,26 +91,19 @@ const now = () => Date.now() + offset,
       month: "short",
       day: "numeric",
       hour: "numeric",
-      minute: "2-digit",
+      minute: "2-digit",hour12:true,
     }),
   date = (n) =>
     new Date(n - new Date().getTimezoneOffset() * 60000)
       .toISOString()
       .slice(0, 16);
+const moneyFormats=new Map();
 const cur = () => O?.currency || G?.currency || "INR",
-  unit = (c = cur()) =>
-    10 **
-    new Intl.NumberFormat("en", {
-      style: "currency",
-      currency: c,
-    }).resolvedOptions().maximumFractionDigits;
-function money(n, c = cur()) {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: c,
-    minimumFractionDigits: 0,
-  }).format(n / unit(c));
-}
+  unit = (c = cur()) => {
+    if(!moneyFormats.has(c))moneyFormats.set(c,new Intl.NumberFormat("en-IN",{style:"currency",currency:c,minimumFractionDigits:0}));
+    return 10**moneyFormats.get(c).resolvedOptions().maximumFractionDigits;
+  };
+function money(n,c=cur()){const scale=unit(c);return moneyFormats.get(c).format(n/scale)}
 const cash = (k, t, v = "", r = true) =>
   field(
     k,
@@ -136,7 +129,7 @@ function login(pin) {
   if (google && home && location.origin !== home) {
     const target = new URL(home);
     if (invite) target.searchParams.set("invite", invite);
-    root.innerHTML = `<div class="login"><div>${brand}<h1>Small orders.<br>Shared deliveries.</h1>${art}</div>${card(`<h2>Sign in to GateBasket</h2><p>This link opened a different address. Continue on GateBasket to sign in with Google.</p><a href="${esc(target.href)}" style="display:block;padding:16px;background:#105d49;color:white;text-align:center;border-radius:12px;font-weight:700">Open GateBasket</a>`)}</div>`;
+    root.innerHTML = `<div class="login"><div>${brand}<h1>Small orders.<br><em>Shared deliveries.</em></h1>${art}</div>${card(`<h2>Sign in to GateBasket</h2><p>This link opened a different address. Continue on GateBasket to sign in with Google.</p><a href="${esc(target.href)}" style="display:block;padding:16px;background:#105d49;color:white;text-align:center;border-radius:12px;font-weight:700">Open GateBasket</a>`)}</div>`;
     icons();
     return;
   }
@@ -146,9 +139,98 @@ function login(pin) {
     (google && otp ? '<details class="pad"><summary>Sign in with an email code</summary>'+email+'</details>' : email);
   const content=pin!==undefined ? `<h2>Check your email</h2><p>Enter the code for ${esc(auth.email)}.</p>${pin?badge("Local demo code: "+pin):""}${form("verify",field("pin","Six-digit code","","text",true,'autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}"'),"Sign in")}${btn("Change email","restart")}` :
     `<div class="tag" style="color:#175">Neighbourhood shopping</div><h2>Join your GateBasket circle</h2>${options || "Sign-in is temporarily unavailable."}`;
-  root.innerHTML=`<div class="login"><div>${brand}<h1>Small orders.<br>Shared deliveries.</h1><p>Find people nearby who need a few things too. Fill a cart together and split the bill.</p>${art}</div>${card(content)}</div>`;
+  root.innerHTML=`<div class="login"><div>${brand}<h1>Small orders.<br><em>Shared deliveries.</em></h1><p>Need just one thing? Join a nearby basket, split the bill and meet at your gate.</p>${art}</div>${card(content)}</div>`;
   icons();
 }
+// Wall-clock choices are presented in device time. Only absolute times go to the API.
+const minutes=60000;
+function dayKey(n){
+ const d=new Date(n);
+ return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+}
+function when(n){
+ const d=new Date(n),next=new Date(now());next.setDate(next.getDate()+1);
+ return (dayKey(n)===dayKey(now())?"Today":dayKey(n)===dayKey(next)?"Tomorrow":d.toLocaleDateString("en-GB",{day:"numeric",month:"short"}))+" · "+d.toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",hour12:true});
+}
+function countdown(n){
+ const diff=Math.ceil((n-now())/minutes);
+ return diff<=0?"Estimate passed · check with the organiser":diff>=60?Math.floor(diff/60)+" hr "+diff%60+" min left":diff+" min left";
+}
+function clockFields(k,label,n,quick=false){
+ const d=new Date(n),parts=[d.getHours()%12||12,d.getMinutes(),d.getHours()>=12?"PM":"AM"];
+ const choose=(type,values,i)=>'<select aria-label="'+label+' '+type+'" name="'+k+type+'">'+values.map(x=>'<option value="'+x+'" '+(x===parts[i]?'selected':'')+'>'+String(x).padStart(2,"0")+'</option>').join("")+'</select>';
+ return '<fieldset class="clock"><legend>'+esc(label)+'</legend>'+
+ (quick?'<div class="presets">'+[15,30,45,60].map(v=>'<button type="button" data-after="'+v+'">'+(v===60?'1 hour':v+' min')+'</button>').join("")+'</div>':'')+
+ '<div><input type="date" aria-label="'+label+' date" required min="'+dayKey(now())+'" max="'+dayKey(now()+(quick?7:k==="until"?1:2)*86400000)+'" name="'+k+'Date" value="'+dayKey(n)+'">'+
+ choose("Hour",Array.from({length:12},(_,i)=>i+1),0)+'<b>:</b>'+choose("Minute",Array.from({length:60},(_,i)=>i),1)+choose("Period",["AM","PM"],2)+'</div></fieldset>';
+}
+function readClocks(data){
+ for(const k of ["etaAt","start","end","until","availableFrom","availableTo"]){
+  if(!(k+"Date" in data))continue;
+  const hour=Number(data[k+"Hour"])%12+(data[k+"Period"]==="PM"?12:0);
+  const d=new Date(data[k+"Date"]+"T"+String(hour).padStart(2,"0")+":"+String(data[k+"Minute"]).padStart(2,"0"));
+  if(!Number.isFinite(+d)||d.getHours()!==hour||+d<=now())throw Error("Choose a future date and time in your device’s time zone.");
+  if(k==="etaAt" && +d>now()+7*86400000)throw Error("Choose an arrival within seven days.");
+  data[k]=+d;
+  for(const suffix of ["Date","Hour","Minute","Period"])delete data[k+suffix];
+ }
+}
+const stageNames={Open:"Taking items",Locked:"Cart locked",Collecting:"Review & pay",Placing:"At checkout",Placed:"Order confirmed",Pickup:"Ready for pickup",Cancelled:"Cancelled",Closed:"Completed"};
+function trust(o){
+ return o.hosted?'<span class="proven">'+ic("circle-check")+' '+o.hosted+' completed as organiser</span>':'';
+}
+function slotLabel(o){
+ if(!o.start||!o.end)return o.slot||"Check with organiser";
+ const end=dayKey(o.start)===dayKey(o.end)?new Date(o.end).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):when(o.end);
+ return when(o.start)+" – "+end;
+}
+function etaLabel(o){return o.etaAt?when(o.etaAt):o.eta||"Waiting for an update"}
+function progress(o){
+ if(o.status==="Cancelled"||o.excluded)return "";
+ const steps=["Open","Locked","Collecting","Placing","Placed","Pickup","Closed"],i=steps.indexOf(o.status);
+ return '<ol class="journey">'+[["Cart",0],["Review",2],["Checkout",3],["Ordered",4],["Pickup",5],["Done",6]].map(([s,v])=>'<li class="'+(v<=i?"reached":"")+'"><span></span>'+s+'</li>').join("")+'</ol>';
+}
+function tracker(o,p,h){
+ const arriving=o.status==="Placed",pickup=o.status==="Pickup";
+ const amount=h?"Your share":p.issue?"Under review":p.refunding||p.paid>p.due?"Refund due":p.sent?"Awaiting confirmation":p.paid===p.due?"Settled":"Outstanding";
+ const value=h?p.due:Math.abs(p.due-p.paid);
+ return '<section class="tracker"><div class="row"><div class="tag">'+esc(o.store)+'</div>'+badge(stageNames[o.status]||o.status)+'</div>'+
+ '<h1>'+(arriving?esc(etaLabel(o)):pickup?'Collect at '+esc(o.pickup):esc(stageNames[o.status]||o.status))+'</h1>'+
+ (arriving?'<p>Estimated arrival'+(o.etaAt?' · <span data-count="'+o.etaAt+'">'+countdown(o.etaAt)+'</span>':'')+'</p>':'')+
+ progress(o)+'<div class="facts"><div>'+ic("map-pin")+' Pickup<strong>'+esc(o.pickup)+'</strong><small>'+esc(o.access)+'</small></div>'+
+ '<div>'+ic("user-round")+' Organiser<strong>'+esc(o.hostName)+'</strong>'+trust(o)+'</div>'+
+ '<div>'+ic("clock")+' '+(o.status==="Open"?"Order by":"Pickup window")+'<strong>'+esc(o.status==="Open"?when(o.until):slotLabel(o))+'</strong></div>'+
+ (o.version?'<div>'+ic("wallet")+' '+amount+'<strong>'+money(value)+'</strong>'+(!h?'<small>Your share · '+money(p.due)+'</small>':'')+'</div>':'')+'</div>'+
+ actions(btn("View items","jumpItems","list","alt"),btn("Order chat","chat","messages-square","alt"),
+ o.status==="Open" && G?.policy!=="Hidden"?btn("Share order","shareOrder","share-2","alt"):"",
+ !h&&!p.collected&&(arriving||pickup)?btn("I’m coming","coming","footprints","")+btn("Running late","late","clock","alt"):"")+
+ (!h&&p.signal&&!p.collected?'<p>'+esc(signalText(p))+'</p>':'')+
+ (o.reference?'<details class="receipt"><summary>Order details</summary><p>Store reference · '+esc(o.reference)+'</p><p>'+esc(o.receipt||"")+'</p><p>Updated time · '+esc(etaLabel(o))+'</p>'+(p.slotOk?badge("Time confirmed"):btn("Confirm time","confirmTime"))+'</details>':'')+'</section>';
+}
+function signalText(p){return p.signal==="coming"?"On the way":p.lateReply==="accept"?"10 extra minutes agreed":p.lateReply==="decline"?"Extra time unavailable · check order chat":"Requested 10 extra minutes"}
+function signalRow(h,i,m){
+ if(!h||!m.signal||m.collected||m.removed)return "";
+ return '<p>'+esc(signalText(m))+'</p>'+(m.signal==="late"&&!m.lateReply?actions(btn("Allow 10 min","allowLate","","",i),btn("Decline","denyLate","","alt",i)):"");
+}
+function profileSummary(){
+ const n=(S.stats||[]).reduce((a,x)=>a+x.orders,0);
+ return '<section class="profile-summary"><div class="row"><h2>'+esc(M.name)+'</h2>'+badge(n+' completed')+'</div>'+
+ ((S.stats||[]).map(s=>'<div class="row"><span>Final shares <b>'+money(Number(s.spent),s.currency)+'</b></span><span>'+(Number(s.saved)<0?"Estimated extra cost":"Estimated savings")+' <b>'+(s.compared?money(Math.abs(Number(s.saved)),s.currency):"—")+'</b> · '+s.compared+' compared</span></div>').join(""))+
+ '<small>Use Compare solo price during payment review. Estimates compare your saved solo total with your final share on completed orders.</small></section>';
+}
+const templates=["Milk","Snacks","Groceries","Essentials"];
+function shortcuts(){
+ return '<div class="presets">'+templates.map(s=>'<button type="button" data-template="'+s+'">'+s+'</button>').join("")+'</div>';
+}
+function shareBox(text){
+ modal("Share with friends",'<p>Review the message before sharing.</p><textarea rows="4" readonly id="share-text">'+esc(text)+'</textarea>'+
+ actions(btn("Copy message","copyShare","copy"),'<a class="share-link" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text='+encodeURIComponent(text)+'">WhatsApp ↗</a>')+'<div class="error"></div>');
+}
+function notice(s){
+ const group=/refund|payment|transfer|credit|paid|dispute/i.test(s)?"Payments":/pickup|collect|arriv|late|on the way/i.test(s)?"Pickup":/message/i.test(s)?"Chat":"Orders";
+ return badge(group)+" "+esc(s);
+}
+
 function applySelection(){
   if(!S.circles.some(g=>g.id===gid && g.member))gid=S.circles.find(g=>g.member)?.id || "";
   G=S.circles.find(g=>g.id===gid);
@@ -217,7 +299,7 @@ function patchThread(batch,mode="poll"){
 async function refresh(quiet=false,signal){
   const ticket=generation,requested=room;
   const [data,batch]=await Promise.all([
-    api("state",page==="Payments"?{payments:true,historyPage}:page==="Account"?{orderFilter,orderPage}:{},signal), requested ? api("messages",messageQuery(),signal).catch(e=>{
+    api("state",page==="Payments"?{payments:true,historyPage,light:true}:page==="Account"?{orderFilter,orderPage,profileStats:true}:{light:true},signal), requested ? api("messages",messageQuery(),signal).catch(e=>{
       if([403,404].includes(e.status))return {denied:e.message};
       throw e;
     }):null
@@ -229,6 +311,9 @@ async function refresh(quiet=false,signal){
     toast(batch.denied);
   }
   if(quiet && !room && editing())return;
+  if(S && data.me.id===M?.id && page!=="Account"){
+    for(const key of ["stats","completedOrders","cases","reviews","completedMore"])data[key]=S[key];
+  }
   S=data;M=S.me;offset=S.server-Date.now();
   applySelection();
   if(room && batch && room===requested){
@@ -280,16 +365,21 @@ function render() {
 }
 function home() {
   let active = G?.allowed;
-  return `<section class="hero"><div><div class="tag">${active ? esc(G.name) + " · " + esc(G.area) : "Shop close to home"}</div><h1>${active ? "What do you need?" : "Find your first circle"}</h1><p>${active ? "Start a group order or ask someone to add an item. Meet at " + esc(G.pickup) + "." : "Search by hostel, campus or neighbourhood. GPS is optional."}</p>${active ? actions(btn("Start order", "newOrder", "plus", "lime"), btn("Request item", "request", "clipboard-list")) : actions(btn("Use GPS", "location", "locate-fixed", "lime"), btn("Browse circles", "nav", "users", "alt", "Circles"))}</div>${art}</section>
- <div class="split"><div>${row("<h2>Live orders</h2>", btn("Refresh", "refresh", "refresh-cw", "plain"))}<br>${
+  const pinned=S.circles.filter(g=>g.member&&M.favourites?.includes(g.id));
+  const current=S.orders.find(o=>o.joined&&!o.excluded&&["Pickup","Placed","Collecting","Placing"].includes(o.status));
+  return `<div class="welcome"><div><small>${new Date(now()).getHours()<12?"Good morning":new Date(now()).getHours()<18?"Good afternoon":"Good evening"}, ${esc(M.name.split(" ")[0])}</small><h2>${active?esc(G.name):"Your neighbourhood"}</h2></div>${btn(active?"Switch circle":"Find circles","nav","map-pin","alt","Circles")}</div>
+ ${pinned.length?'<div class="pins">'+pinned.map(g=>btn(g.name,"choose","star",g.id===gid?"":"alt",g.id)).join("")+'</div>':""}
+ ${current?'<div class="pulse">'+row('<div><b>'+esc(current.store)+' · '+stageNames[current.status]+'</b><br><small>'+esc(current.status==="Placed"?etaLabel(current):reminder(current)||current.slot)+'</small></div>',btn("Track order","view","arrow-right","",current.id))+'</div>':""}
+ <section class="hero"><div><div class="tag">${active ? "Shared pickup · "+esc(G.pickup) : "Shop close to home"}</div><h1>${active ? "What’s on your list?" : "Find your first circle"}</h1><p>${active ? "Build a basket with neighbours or ask for just one item." : "Find people in your hostel or neighbourhood and share a delivery. No GPS required."}</p>${active ? actions(btn("Start order", "newOrder", "plus", "lime"), btn("Request item", "request", "clipboard-list")) : actions(btn("Use GPS", "location", "locate-fixed", "lime"), btn("Browse circles", "nav", "users", "alt", "Circles"))}</div>${art}</section>
+ <div class="split"><div>${row("<h2>Open baskets</h2>", btn("Refresh", "refresh", "refresh-cw", "plain"))}<br>${
    S.orders
      .filter(
        (o) =>
          o.status === "Open" && (o.gid === gid || !o.joined) && o.until > now(),
      )
      .map(orderCard)
-     .join("") || empty("No open carts yet. Start one when you’re ready.")
- }</div><div><h2>Item requests</h2>${card(G?.requests?.length ? G.requests.map((r) => `<div class="entry"><b>${esc(r.label)}</b><p>${esc(r.name)} · ${esc(r.store)} · up to ${money(r.max)}</p><small>${esc(r.slot)} · by ${time(r.until)}</small>${actions(btn("Start cart", "newOrder", "plus", "alt", r.store), r.uid === M.id || G.owner ? btn("Remove", "removeRequest", "", "plain", r.id) : "")}</div>`).join("") : "<p>Need just one thing?</p><small>Post a request here and get an alert when a nearby cart opens for your store.</small>")}</div></div>`;
+     .join("") || empty("No open baskets here yet. Start one or switch circles.")
+ }</div><div><h2>Item requests</h2>${card(G?.requests?.length ? G.requests.map((r) => `<div class="entry"><b>${esc(r.label)}</b><p>${esc(r.name)} · ${esc(r.store)} · up to ${money(r.max)}</p><small>${esc(r.slot)} · by ${time(r.until)}</small>${actions(btn("Start cart", "newOrder", "plus", "alt", r.store), r.uid === M.id || G.owner ? btn("Remove", "removeRequest", "", "plain", r.id) : "")}</div>`).join("") : "<h3>Need just one thing?</h3><p class='sub'>Choose a shortcut. We’ll let you know when a matching basket opens.</p>"+(active?templates.map(x=>btn(x,"quickRequest","","alt",x)).join(" "):btn("Find a circle","nav","users","alt","Circles")))}</div></div>`;
 }
 function reminder(o){
  const host=o.host===M.id;
@@ -303,10 +393,11 @@ function reminder(o){
  return "";
 }
 function orderCard(o) {
-  if(o.joined && o.status!=="Open"){
+  if(o.joined && !o.excluded && o.status!=="Open"){
     const hint=reminder(o);
-    return card(row("<h3>"+esc(o.store)+"</h3>",badge(o.excluded?"Excluded":o.status,!!hint))+
-      "<small>"+esc(o.hostName)+" · "+esc(o.slot||"")+"</small>"+
+    return card(row("<h3>"+esc(o.store)+"</h3>",badge(stageNames[o.status]||o.status,!!hint))+
+      "<small>"+esc(o.hostName)+" · "+esc(slotLabel(o))+"</small>"+
+      progress(o)+(o.status==="Placed"?"<h3>"+esc(etaLabel(o))+"</h3>"+(o.etaAt?'<small data-count="'+o.etaAt+'">'+countdown(o.etaAt)+'</small>':""):"")+
       (hint?"<p>"+esc(hint)+"</p>":"")+actions(btn(hint?"Review order":"View order","view","arrow-right","",o.id)));
   }
   if(o.excluded)return card(row("<h3>"+esc(o.store)+" · Excluded</h3>",btn("Review balance","view","arrow-right","",o.id)));
@@ -316,7 +407,7 @@ function orderCard(o) {
       `<h3>${ic("shopping-basket")} ${esc(o.store)}</h3>`,
       badge(o.status, o.status !== "Open"),
     ) +
-      `<small>By ${esc(o.hostName)} · ${o.count}/${o.limit} people · ${esc(o.slot)}</small><div class="track"><i style="width:${Math.min(100, (100 * o.total) / (o.target || 1))}%"></i></div>${row(`<b>${money(o.total, c)} of ${money(o.target, c)}</b>`, badge(o.total >= o.target ? "Target reached" : money(o.target - o.total, c) + " to go", o.total < o.target))}${row(`<small>Cutoff · ${time(o.until)}</small>`, btn(o.joined ? "View order" : "Review & join", o.joined ? "view" : "joinReview", "arrow-right", "", o.id))}`,
+      `${trust(o)}<small>By ${esc(o.hostName)} · ${o.count}/${o.limit} people · ${esc(slotLabel(o))}</small><div class="track"><i style="width:${Math.min(100, (100 * o.total) / (o.target || 1))}%"></i></div>${row(`<b>${money(o.total, c)} of ${money(o.target, c)}</b>`, badge(o.total >= o.target ? "Target reached" : money(o.target - o.total, c) + " to go", o.total < o.target))}${row(`<small>Cutoff · ${time(o.until)}</small>`, btn(o.joined ? "View order" : "Review & join", o.joined ? "view" : "joinReview", "arrow-right", "", o.id))}`,
   );
 }
 function ledgerRows(o){
@@ -482,7 +573,7 @@ function peerQR(r){
  drawQR(dlg.querySelector("canvas"),upiLink({upi:r.upi,pay:r.receiverName},{amount:r.amount,id:r.attempt}));
 }
 async function peerAction(a,v,d){
- if(a==="peerOpen"){page="Payments";historyPage=0;peerFilter="All";await refresh();window.scrollTo(0,0);return;}
+ if(a==="peerOpen"){historyPage=0;peerFilter="All";return run("nav","Payments")}
  if(a==="peerFilter"){peerFilter=v;historyPage=0;if(v==="History")await refresh();else render();return;}
  if(a==="peerPage"){historyPage=Number(v);return refresh();}
  if(a==="peerNew"){
@@ -540,7 +631,7 @@ function circles() {
   return (
     row("<h1>Circles</h1>", btn("Create circle", "create", "plus", "")) +
     `<p>Find a circle without sharing GPS. Confirm the pickup point before joining.</p>${actions(btn("Manual search","manual","search",discovery==="manual"?"":"alt"),btn("Nearby GPS","location","locate-fixed",discovery==="gps"?"":"alt"),btn("My circles only","skipLocation","users",discovery==="skip"?"":"alt"))}${discovery==="manual"?form("searchCircles",field("query","Search by circle name or area",filter,"search",false,'maxlength="100"'),"Search"):""}<div class="grid pad">` +
-    (S.circles
+    ([...S.circles].sort((a,b)=>Number(b.member&&M.favourites?.includes(b.id)||false)-Number(a.member&&M.favourites?.includes(a.id)||false))
       .map((g) =>
         card(
           row(
@@ -550,7 +641,7 @@ function circles() {
             `<p>${esc(g.area)} · ${g.count} members · ${g.anchored ? "Chat needs check-in · " : ""}${g.band ? "GPS estimate within " + g.band + " m" : "Distance unverified"}</p><p>${esc(g.access)}</p><small>${esc(g.rules)} · ${esc(g.tz)} · ${g.currency}</small>` +
             actions(
               g.member
-                ? btn("Open", "choose", "arrow-right", "", g.id)
+                ? btn("Open", "choose", "arrow-right", "", g.id)+btn(M.favourites?.includes(g.id)?"Unpin":"Pin","favourite","star","alt",g.id)
                 : g.pending
                   ? badge("Pending")
                   : btn("Join circle", "join", "plus", "", g.id),
@@ -570,7 +661,7 @@ function circles() {
 function manage(g) {
   modal(
     g.name,
-    `<p>Zone check-in · ${badge(g.pin||"Unavailable (manual circle)")}<br><small>Share on site only. Code changes every five minutes.</small></p><small>Zone ID · ${g.id}</small>${actions(btn("New invite", "invite"), btn("Revoke", "revoke"))}${g.invite ? field("url", "24-hour invite link", location.origin + "/?invite=" + g.invite) : ""}` +
+    `<p>Zone check-in · ${badge(g.pin||"Unavailable (manual circle)")}<br><small>Share on site only. Code changes every five minutes.</small></p><small>Zone ID · ${g.id}</small>${actions(btn("New invite", "invite"), btn("Revoke", "revoke"))}${g.invite ? field("url", "24-hour invite link", location.origin + "/?invite=" + g.invite)+btn("Share invitation","shareInvite","share-2","alt",g.id) : ""}` +
       Object.entries(g.applications)
         .map(([i, n]) =>
           row(
@@ -616,12 +707,12 @@ function detail() {
   let lines = o.lines
     .map(
       (l) =>
-        `<div class="entry">${row("<b>" + esc(l.label) + " × " + l.qty + "</b>", money(l.total))}<small>${esc(o.people[l.uid].name)} · limit ${money(l.max)} · ${esc(l.sub || "No substitutions")} ${esc(l.link)}</small>${open && l.uid === M.id ? actions(a("Edit", "item", "pencil", "alt", l.id), a("Remove", "remove", "", "warn", l.id)) : ""}</div>`,
+        `<div class="entry">${row("<b>" + esc(l.label) + " × " + l.qty + "</b>", money(l.total))}<small>${esc(o.people[l.uid].name)} · limit ${money(l.max)}${l.sub&&l.sub!=="None"?" · "+esc(l.sub):""} ${esc(l.link)}</small>${open && l.uid === M.id ? actions(a("Edit", "item", "pencil", "alt", l.id), a("Remove", "remove", "", "warn", l.id)) : ""}</div>`,
     )
     .join("");
   let next = h
     ? actions(
-        open ? a("Lock cart", "lock", "lock", "") : "",
+        open && o.lines.length ? a("Lock cart", "lock", "lock", "") : "",
         open ? a("Extend 10 min", "extend") : "",
         locked || buy ? a("Prepare quote", "quote", "calculator", "") : "",
         buy && o.ready ? a("Claim checkout", "claim", "shopping-cart", "") : "",
@@ -644,26 +735,27 @@ function detail() {
  ${o.version ? `<small>Items ${money(m.base || 0)} − ${money(m.discount || 0)} + fees ${money(m.fee || 0)}</small>${row("<b>Due " + money(m.due) + "</b>", i === o.host ? "Organiser" : "Received " + money(m.paid))}` : ""}
  ${m.issue ? '<p class="error">' + esc(m.issue) + "</p>" : ""}
  ${m.attempt ? "<p>Transfer in progress · "+money(m.attempt.amount)+"</p>" : ""}
+ ${signalRow(h,i,m)}
  ${m.sent ? "Transfer sent · " + money(m.sent) + " · " + esc(m.reference) : ""}
  ${m.pending ? "Merchant refund pending · " + money(m.pending) : ""}
  ${m.refunding ? "Refund sent · " + money(m.refunding) : m.paid > m.due ? "Refund owed · " + money(m.paid - m.due) : ""}
  ${m.collector ? "Collector · " + esc(m.collector) : ""}
  ${actions(h && m.sent ? a("Confirm received", "received", "", "", i) + a("Not found", "rejectPayment", "", "warn", i) : "", h && i !== M.id && m.paid > m.due && !m.refunding ? a("Mark refund sent", "refund", "", "alt", i) : "", h && placed && !m.removed ? (m.pending ? a("Credit received", "creditReceived", "", "alt", i) : a("Missing item", "credit", "", "alt", i)) : "", h && pickup && !m.collected && !m.removed ? a("Check code", "collect", "", "", i) : "", h && i !== M.id && !m.removed && !m.sent && !m.attempt && !m.issue && (locked || buy) && (now()>=(o.deadline||o.until) && (!o.version || m.paid<m.due || (!m.approved && !m.paid))) ? a("Exclude", "exclude", "", "warn", i) : "")}</div>`;
   return (
-    row(a("Orders", "nav", "arrow-left", "plain", "Orders"), badge(s)) + (reminder(o)?card(esc(reminder(o))):"") +
-    `<h1>${esc(o.store)}</h1><p>${esc(o.pickup)} · ${esc(o.slot)} · cutoff ${time(o.until)} · ${esc(o.access)}</p><div class="split"><div>` +
+    row(a("Orders", "nav", "arrow-left", "plain", "Orders")) + (reminder(o)?'<div class="order-hint">'+ic("info")+" "+esc(reminder(o))+"</div>":"") +
+    tracker(o,p,h)+'<div class="split"><div id="basket-items">'+
     card(
       row(
         "<h2>Shared cart</h2>",
         open && o.until > now()
           ? a("Add item", "item", "plus", "")
-          : badge(o.items + " items"),
+          : badge(o.items + (o.items===1?" item":" items")),
       ) +
         row(
           '<span class="amount">' + money(o.total) + "</span>",
-          "Target " + money(o.target),
+          o.version ? "Final bill · "+money(o.bill) : "Target " + money(o.target),
         ) +
-        `<small>${o.total < o.target ? money(o.target - o.total) + " short. Wait, cancel or agree on fees." : "Confirm actual fees at merchant checkout."}</small>` +
+        (open||locked?`<div class="track"><i style="width:${Math.min(100,100*o.total/Math.max(1,o.target))}%"></i></div><small>${o.total<o.target?money(o.target-o.total)+" to reach the store target.":"Target reached. Check fees at the store."}</small>`:"<small>Item total before discounts and shared fees</small>")+
         (lines ||
           empty(
             h ? "Add an item or wait for members." : "Your items appear here.",
@@ -681,33 +773,21 @@ function detail() {
         ) +
         next,
     ) +
-    (o.reference
-      ? card(
-          "<h3>Purchase · " +
-            esc(o.reference) +
-            "</h3><p>ETA " +
-            esc(o.eta) +
-            "</p><p>" +
-            esc(o.receipt) +
-            "</p>" +
-            a("Confirm time", "confirmTime"),
-        )
-      : "") +
     card(
-      "<h3>Order activity</h3>" +
+      "<details><summary>Order activity</summary>" +
         o.history
           .slice()
           .reverse()
           .map(
             (e) =>
-              `<div class="entry">${esc(e.name)} · ${esc(e.a)} ${e.version ? " · v" + e.version + " · " + money(e.bill) : ""}<br><small>${time(e.at)} · ${e.state}</small></div>`,
+              `<div class="entry">${esc(e.name)} · ${esc(({newOrder:"Cart created",joinOrder:"Joined",quote:"Bill shared",approve:"Approved share",placed:"Purchase recorded",arrive:"Ready to collect",collect:"Collected",lock:"Items locked",confirmTime:"Time confirmed",reschedule:"Time updated"})[e.a]||e.a)} ${e.version ? " · v" + e.version + " · " + money(e.bill) : ""}<br><small>${time(e.at)} · ${e.state}</small></div>`,
           )
-          .join(""),
+          .join("")+"</details>",
     ) +
     "</div><div>" +
     paymentDashboard([o],true)+paymentLog(o)+card(
       actions(
-        !p.removed ? a("Order chat", "chat", "messages-square") : "",
+        
         a("Refresh", "refresh", "refresh-cw"),
       ) +
         (s === "Placing"
@@ -755,17 +835,23 @@ function chat() {
       ),
     ) +
     card(
-      `<aside class="pickup-bot" role="status">${ic("bot")}<div><b>GateBasket Bot</b><div>Pickup point is: <strong>${esc(O ? O.pickup : G?.pickup) || "Please confirm in chat"}</strong><small>Confirm the meeting point with your group.</small></div></div></aside>` +
-      btn("Earlier messages", "earlier") +
-        `<div class="chat">${msgs.map(bubble).join("") || ""}</div>` +
-        form(
-          "send",
-          '<small id="reply">' +
-            esc(reply) +
-            "</small>" +
-            field("body", "Message", "", "text", true, 'maxlength="700"'),
-          "Send",
-        ),
+      `<aside class="pickup-bot"><span class="bot-face">${ic("bot")}</span><div class="pickup-info">
+        <b>GateBasket Bot</b>
+        <div class="pickup-title">Pickup point is: <strong>${esc(O ? O.pickup : G?.pickup) || "Please confirm in chat"}</strong></div>
+        <small>${O?.slot ? "Pickup window · "+esc(slotLabel(O)) : "Confirm the meeting point with your group."}</small>
+        <div class="quick-help" aria-label="Ask privately">
+          <button type="button" data-ask="Where is my order?">Order status</button>
+          <button type="button" data-ask="When will my order arrive?">Arrival time</button>
+          <button type="button" data-ask="Hi">Ask privately</button>
+        </div>
+      </div></aside>` +
+      '<div class="thread-history">'+btn("Earlier messages","earlier","history","plain")+'</div>'+
+      `<div class="chat" aria-label="Group messages">${msgs.map(bubble).join("")}</div>` +
+      '<form data-action="send" class="thread-compose">'+
+      '<small id="reply">'+esc(reply)+'</small>'+
+      '<input name="body" aria-label="Message the group" placeholder="Message the group…" maxlength="700" autocomplete="off" required>'+
+      '<button type="submit">Send</button><div class="error"></div>'+
+      '<small>Use <b>/ask</b> for a private question, e.g. /ask where is my order?</small></form>',
     )
   );
 }
@@ -783,7 +869,7 @@ function completedHistory(){
   return card('<h2>Order history</h2>'+controls+
     (history.map(o=>'<details class="entry"><summary><b>'+esc(o.store)+'</b> · '+badge(o.outcome)+'<br><small>'+esc(new Date(o.closedAt).toLocaleString())+' · '+esc(o.role)+'</small></summary>'+
     (o.outcome==="Expired"?"<p>Cutoff passed. No payment due.</p>":'<p>Your final share: <b>'+money(o.due,o.currency)+'</b> · Confirmed transfers (net): '+money(o.paid,o.currency)+' · Refunded: '+money(o.refunded,o.currency)+'</p>')+
-    (o.items.length?o.items.map(l=>row('<span>'+esc(l.label)+' × '+esc(l.qty)+'</span>',money(l.total,o.currency))).join(''):'<small>No retained personal items.</small>')+'</details>').join('')||empty('No orders in this view.'))+
+    (o.items.length?o.items.map(l=>row('<span>'+esc(l.label)+' × '+esc(l.qty)+'</span>',money(l.total,o.currency))).join(''):'<small>No retained personal items.</small>')+(o.outcome==="Completed"&&o.items.length&&S.circles?.some(g=>g.member&&g.id===o.gid)?btn("Repeat order","repeat","rotate-ccw","alt",o.id):"")+'</details>').join('')||empty('No orders in this view.'))+
     actions(current?btn("Newer","orderPage","","alt",current-1):"",S.completedMore?btn("Older","orderPage","","alt",current+1):""));
 }
 function payoutPanel(){
@@ -799,11 +885,9 @@ function payoutPanel(){
 }
 function account() {
   return (
-    '<h1>Account</h1><div class="grid">' +
+    '<h1>Account</h1>'+profileSummary()+'<div class="grid">' +
     card(
-      "<h2>" +
-        esc(M.email) +
-        "</h2>" +
+      '<h2>Profile</h2><p class="sub">'+esc(M.email)+"</p>" +
         form(
           "profile",
           field("name", "Display name", M.name) +
@@ -811,7 +895,7 @@ function account() {
             field("area", "Area", M.area, "text", false),
         ) +
         "<br>" +
-        payoutPanel()+actions(
+        payoutPanel()+'<details class="account-tools"><summary>Account settings</summary>'+actions(
           S.pushKey ? btn(M.push ? "Disable push" : "Enable push", "push") : "",
           btn("Clear check-in","clearLocation"),
           btn("Export data", "export"),
@@ -820,7 +904,7 @@ function account() {
         ) +
         (M.block || [])
           .map((i) => btn("Unblock " + i.slice(0, 6), "block", "", "alt", i))
-          .join(""),
+          .join("")+"</details>",
     ) +
     card(
       reviewQueue() + "<h2>Support & appeals</h2>" +
@@ -836,20 +920,8 @@ function account() {
   );
 }
 function fields(a, v) {
-  let until = field(
-      "until",
-      "Cutoff",
-      date(now() + 30 * 60000),
-      "datetime-local",
-    ),
-    slot =
-      field(
-        "start",
-        "Pickup from",
-        date(now() + 45 * 60000),
-        "datetime-local",
-      ) +
-      field("end", "Pickup until", date(now() + 90 * 60000), "datetime-local"),
+  let until=clockFields("until","Order cutoff",now()+30*minutes),
+    slot=clockFields("start","Pickup from",now()+45*minutes)+clockFields("end","Pickup until",now()+90*minutes),
     store = field("store", "Delivery app or store", v || "Blinkit"),
     l = O?.lines.find((l) => l.id === v);
   switch (a) {
@@ -857,7 +929,7 @@ function fields(a, v) {
       return (
         store +
         cash("target", "Free delivery target", 200) +
-        field("limit", "People including you", 8, "number") +
+        field("limit", "People including you", 8, "number",true,'min="2" max="30"') +
         until +
         slot +
         "<p>Pickup at " +
@@ -866,7 +938,7 @@ function fields(a, v) {
       );
     case "request":
       return (
-        field("label", "Item, pack size and quantity") +
+        shortcuts()+field("label", "Item, pack size and quantity") +
         store +
         cash("max", "Maximum total") +
         until +
@@ -890,8 +962,8 @@ function fields(a, v) {
       );
     case "item":
       return (
-        field("label", "Item and pack size", l?.label) +
-        field("qty", "Quantity", l?.qty || 1, "number") +
+        (l?"":shortcuts())+field("label", "Item and pack size", l?.label) +
+        field("qty", "Quantity", l?.qty || 1, "number",true,'min="1" max="99"') +
         cash("total", "Line total for all units", l ? l.total / unit() : "") +
         cash("max", "Maximum including fees", l ? l.max / unit() : "") +
         field("sub", "Allowed substitutions", l?.sub || "None") +
@@ -908,17 +980,18 @@ function fields(a, v) {
     case "placed":
       return (
         field("reference", "Merchant order reference") +
-        field("eta", "Arrival time") +
-        '<label>Redacted receipt details<textarea name="receipt" required maxlength="1500"></textarea></label>'
+        clockFields("etaAt","Estimated arrival",now()+30*minutes,true) +
+        "<small>Use your device’s local time. Buyers will see their local equivalent.</small>"+
+        '<label>Order notes (optional) · Leave out personal details<textarea name="receipt" maxlength="1500"></textarea></label>'
       );
     case "reschedule":
-      return field("eta", "Revised pickup time");
+      return clockFields("etaAt","Revised time",now()+30*minutes,true);
     case "collect":
       return field("code", "Buyer’s collection code");
     case "credit":
       return cash("amount", "Expected merchant refund");
     case "compare":
-      return cash("solo", "Solo price including all fees");
+      return cash("solo", "Your solo price including fees")+"<small>Saved privately for your savings estimate. Enter a price for the same items.</small>";
     case "delegate":
       return field("collector", "Collector display name");
     case "suspend":
@@ -932,6 +1005,31 @@ function fields(a, v) {
   }
 }
 async function run(a, v = "", d = null) {
+  if(a==="quickRequest"){
+    await run("request");
+    const sample=[...dlg.querySelectorAll("[data-template]")].find(x=>x.dataset.template===v);
+    sample?.click();return;
+  }
+  if(a==="jumpItems")return document.getElementById("basket-items").scrollIntoView({block:"start"});
+  if(a==="favourite"){await api("favourite",{gid:v,pinCircle:!M.favourites?.includes(v)});return refresh()}
+  if(a==="shareInvite" && G?.invite)return shareBox("Join "+G.name+" on GateBasket. This invite gives access to the circle. Share only with trusted neighbours. "+location.origin+"/?invite="+G.invite);
+  if(a==="shareOrder" && O?.status==="Open" && G?.id===O.gid && G?.policy!=="Hidden")return shareBox("Join my "+O.store+" basket in "+G.name+" on GateBasket before "+time(O.until)+". Open the circle and look for the basket under Open baskets. "+location.origin+"/");
+  if(a==="copyShare"){await navigator.clipboard.writeText($("#share-text").value);return toast("Message copied")}
+  if(a==="repeat"){
+    const old=S.completedOrders.find(x=>x.id===v);
+    const group=S.circles.find(g=>g.member&&g.id===old?.gid);
+    if(!old||!group)return toast("Rejoin the circle to repeat this order.");
+    const previous=G;G=group;
+    try{
+      return modal("Repeat "+old.store,form("newOrder",'<input type="hidden" name="repeatId" value="'+esc(old.id)+'"><input type="hidden" name="gid" value="'+esc(group.id)+'"><p>'+esc(group.name)+' · Only your own items will be copied. Review prices before locking.</p>'+old.items.map(l=>row(esc(l.label)+" × "+l.qty,money(l.total,old.currency))).join("")+fields("newOrder",old.store).replace('name="target" type="number" value="200"','name="target" type="number" value="'+(old.target/unit())+'"'),"Create new basket"));
+    }finally{G=previous}
+  }
+  if(["coming","late","allowLate","denyLate"].includes(a)){
+    const signal=({coming:"coming",late:"late",allowLate:"accept",denyLate:"decline"})[a];
+    if(a==="late"&&!confirm("Ask the organiser for 10 extra minutes? Wait for their reply."))return;
+    await api(v?"pickupReply":"pickupSignal",{signal,who:v});
+    await refresh();return toast("Pickup update sent.");
+  }
   if(a==="preparePayout"){
     if(!confirm("Sign out on all devices? Sign back in with the same account, then open Account to confirm the receiving ID."))return;
     await api(a,d);location.replace("/");return;
@@ -1018,6 +1116,10 @@ async function run(a, v = "", d = null) {
         page="Home";return run("location");
       } else room = gid;
     }
+    if(page==="Account"||page==="Payments"){
+      resetThread();root.innerHTML='<main class="loading" aria-busy="true">Loading '+page+'…<div></div><div></div></main>';
+      try{await refresh();window.scrollTo(0,0)}catch(e){if(M){page="Home";render()}throw e}return;
+    }
     return showView();
   }
   if (a === "return") {
@@ -1061,22 +1163,12 @@ async function run(a, v = "", d = null) {
       "<p>" +
         esc(o.access) +
         " · " +
-        esc(o.slot) +
+        esc(slotLabel(o)) +
         "</p><p>Distance to other participants is unverified. Only join if you can reach this pickup window. You will approve your final share before paying directly.</p>" +
         form(
           "joinOrder",
-          field(
-            "availableFrom",
-            "I can collect from",
-            date(o.start || now()),
-            "datetime-local",
-          ) +
-            field(
-              "availableTo",
-              "Until",
-              date(o.end || now() + 3600000),
-              "datetime-local",
-            ),
+          clockFields("availableFrom","I can collect from",Math.max(o.start||0,now()+2*minutes))+
+          clockFields("availableTo","Until",o.end||now()+60*minutes),
           "I can collect · Join",
           v,
         ),
@@ -1088,7 +1180,11 @@ async function run(a, v = "", d = null) {
     return manage(G);
   }
   if (a === "alerts") {
-    api("read").catch(()=>toast("Could not mark notifications as read."));
+    if(S.alerts.some(x=>!x.seen))api("read").then(()=>{
+      S?.alerts.forEach(x=>x.seen=true);
+      const bell=$('header [data-a="alerts"]');
+      if(bell){bell.innerHTML=ic("bell");bell.setAttribute("aria-label","Notifications");icons()}
+    }).catch(()=>toast("Could not mark notifications as read."));
     let deadlines = S.orders
       .filter(
         (o) =>
@@ -1104,7 +1200,7 @@ async function run(a, v = "", d = null) {
           .map(
             (x) =>
               '<div class="entry">' +
-              esc(x.body) +
+              notice(x.body) +
               "<br><small>" +
               time(x.stamp) +
               "</small></div>",
@@ -1205,9 +1301,9 @@ async function run(a, v = "", d = null) {
           create: "Create a circle",
           quote: "Enter final bill",
           sent: "Record transfer",
-          placed: "Confirm purchase",
+          placed: "Confirm purchase",reschedule:"Update time",compare:"Compare your cost",collect:"Verify collection",
         }[a] || a,
-        form(a, html, "Continue", v),
+        form(a, html, ({newOrder:"Create basket",placed:"Confirm purchase",item:"Save item",quote:"Share final bill",reschedule:"Update time",request:"Post request",create:"Create circle"})[a]||"Continue", v),
       );
   }
   d = d || {};
@@ -1246,6 +1342,7 @@ async function run(a, v = "", d = null) {
     if(!checkNewID(O))return;
     d.payeeChecked=true;
   }
+  const scale=d.repeatId&&a==="newOrder"?unit(S.circles.find(g=>g.id===d.gid).currency):unit();
   for (let k of ["qty", "limit", "radius", "minutes"])
     if (k in d) d[k] = Number(d[k]);
   for (let k of [
@@ -1255,16 +1352,18 @@ async function run(a, v = "", d = null) {
     "amount",
     "solo",
   ])
-    if (k in d) d[k] = Math.round(Number(d[k]) * unit());
-  for (let k of ["start", "end", "until", "availableFrom", "availableTo"])
-    if (d[k]) d[k] = new Date(d[k]).getTime();
+    if (k in d) d[k] = Math.round(Number(d[k]) * scale);
+  readClocks(d);
+  if(d.until && d.until>now()+86400000)throw Error("Set the cutoff within 24 hours.");
+  if(d.end && d.end>now()+172800000)throw Error("Choose a pickup window within 48 hours.");
+  if(d.availableFrom>=d.availableTo)throw Error("The collection window must end after it starts.");
   if (d.start) {
     if (d.start < d.until || d.end <= d.start)
       throw Error("Choose a pickup window after the cutoff");
     d.slot = time(d.start) + " – " + time(d.end);
   }
   if (a === "compare") {
-    let gap = d.solo - O.people[M.id].due;
+    const {gap}=await api("compareSolo",{solo:d.solo});
     return modal(
       "Cost comparison",
       gap >= 0
@@ -1332,6 +1431,7 @@ async function run(a, v = "", d = null) {
     }
   }
   if (r.oid || a === "joinOrder") {
+    if(d.repeatId)gid=localStorage.gid=d.gid;
     oid = r.oid || v;
     page = "Orders";
   }
@@ -1385,14 +1485,40 @@ async function act(a,v,d,button){
   }
 }
 document.onclick=e=>{
+ const preset=e.target.closest("[data-after]");
+ if(preset){
+   const form=preset.closest("form"),d=new Date(now()+Number(preset.dataset.after)*minutes);
+   form.elements.etaAtDate.value=dayKey(d);form.elements.etaAtHour.value=d.getHours()%12||12;
+   form.elements.etaAtMinute.value=d.getMinutes();form.elements.etaAtPeriod.value=d.getHours()>=12?"PM":"AM";
+   return;
+ }
+ const sample=e.target.closest("[data-template]");
+ if(sample){
+   const field=sample.closest("form").elements.namedItem("label");
+   field.value=({"Milk":"Milk · 500 ml","Snacks":"Chips · 1 pack","Groceries":"Bananas · 6 pieces","Essentials":"Soap · 1 bar"})[sample.dataset.template];field.focus();field.select();return;
+ }
+ const shortcut=e.target.closest("[data-ask]");
+ if(shortcut)return window.gateHelp?.(shortcut.dataset.ask);
  const t=e.target.closest("[data-a]");
  if(t)act(t.dataset.a,t.dataset.v,null,t);
 };
 document.onsubmit=e=>{
  e.preventDefault();
  const t=e.target;
+ if(t.dataset.action==="send"){
+   const field=t.elements.namedItem("body");
+   const query=field.value.trim().match(/^\/ask\b[\s:,-]*(.*)$/i);
+   if(query){
+     if(window.gateHelp?.(query[1]||"Hi"))field.value="";
+     else toast("Private help unavailable. Your question was not posted.");
+     return;
+   }
+ }
  act(t.dataset.action,t.dataset.v,Object.fromEntries(new FormData(t)),e.submitter||t.querySelector("button"));
 };
+if(typeof setInterval==="function")setInterval(()=>{
+ if(!document.hidden)for(const node of document.querySelectorAll("[data-count]"))node.textContent=countdown(Number(node.dataset.count));
+},15000);
 window.addEventListener("online",()=>{if(S)syncView();else location.reload()});
 window.addEventListener("pagehide",()=>{if(dlg.querySelector(".payqr")){dlg.close();dlg.innerHTML=""}});
 
