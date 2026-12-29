@@ -159,11 +159,11 @@ async function main(q, b, user, now) {
     return {ticketId, ...(category ? {supportMail: {id:ticketId,category,name,email,body,stamp:now}} : {})};
   }
   if (a === "answer") {
-    ok(admin);
-    await q("update cases set answer=$1 where id=$2", [
-      str(b.answer, 500),
-      b.case,
-    ]);
+    ok(admin,"Reviewer access required.",403);
+    const [ticket]=await q("update cases set answer=$1 where id=$2 and uid<>$3 and answer is null returning uid",
+      [str(b.answer,500),str(b.case,80),u]);
+    ok(ticket,"This ticket is unavailable, already answered or your own.",409);
+    await notify(q,[ticket.uid],"Support replied. Open Account → My support requests.");
     return {};
   }
   if (a === "export") {
@@ -393,7 +393,8 @@ async function main(q, b, user, now) {
          and c.d->>'host'<>$1 and coalesce(m.value->>'issue','')<>''
          order by c.updated,c.id,m.key limit 100`,[u]) : [],
       cases: b.light ? [] : await q(
-        "select * from cases where uid=$1 or $2::boolean order by stamp desc limit 50",
+        `(select * from cases where uid=$1 order by stamp desc limit 50)
+         union all (select * from cases where uid<>$1 and $2::boolean order by (answer is null) desc, stamp desc limit 50)`,
         [u, admin],
       ),
     };

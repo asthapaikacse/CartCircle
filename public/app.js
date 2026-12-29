@@ -192,10 +192,10 @@ function progress(o){
 }
 function tracker(o,p,h){
  const arriving=o.status==="Placed",pickup=o.status==="Pickup";
- const amount=h?"Your share":p.issue?"Under review":p.refunding||p.paid>p.due?"Refund due":p.sent?"Awaiting confirmation":p.paid===p.due?"Settled":"Outstanding";
+ const amount=h?"Your item cost":p.issue?"Under review":p.refunding||p.paid>p.due?"Refund due":p.sent?"Awaiting confirmation":p.paid===p.due?"Settled":"Outstanding";
  const value=h?p.due:Math.abs(p.due-p.paid);
  return '<section class="tracker"><div class="row"><div class="tag">'+esc(o.store)+'</div>'+badge(stageNames[o.status]||o.status)+'</div>'+
- '<h1>'+(arriving?esc(etaLabel(o)):pickup?'Collect at '+esc(o.pickup):esc(stageNames[o.status]||o.status))+'</h1>'+
+ '<h1>'+(arriving?esc(etaLabel(o)):pickup?(h?'Hand out at ':'Collect at ')+esc(o.pickup):esc(stageNames[o.status]||o.status))+'</h1>'+
  (arriving?'<p>Estimated arrival'+(o.etaAt?' · <span data-count="'+o.etaAt+'">'+countdown(o.etaAt)+'</span>':'')+'</p>':'')+
  progress(o)+'<div class="facts"><div>'+ic("map-pin")+' Pickup<strong>'+esc(o.pickup)+'</strong><small>'+esc(o.access)+'</small></div>'+
  '<div>'+ic("user-round")+' Organiser<strong>'+esc(o.hostName)+'</strong>'+trust(o)+'</div>'+
@@ -241,8 +241,8 @@ function applySelection(){
   if(room && !oid && (!G?.allowed || G.id!==room)){room="";page="Home"}
 }
 function editing(){
-  return dlg.open || !!document.querySelector("#gate-help[open],details[open]") || !!document.querySelector("input:focus,textarea:focus,select:focus,button:active") ||
-    !!document.querySelector('[name="body"]')?.value || !!reply ||
+  return dlg.open || !!document.querySelector("#gate-help[open],#root details[open]") || !!document.querySelector("input:focus,textarea:focus,select:focus,button:active") ||
+    !!document.querySelector('#root [name="body"]')?.value || !!reply ||
     (page==="Circles" && ($('[name="query"]')?.value??filter)!==filter);
 }
 let chatCursor="", checkOffset=0;
@@ -379,7 +379,17 @@ function home() {
      )
      .map(orderCard)
      .join("") || empty("No open baskets here yet. Start one or switch circles.")
- }</div><div><h2>Item requests</h2>${card(G?.requests?.length ? G.requests.map((r) => `<div class="entry"><b>${esc(r.label)}</b><p>${esc(r.name)} · ${esc(r.store)} · up to ${money(r.max)}</p><small>${esc(r.slot)} · by ${time(r.until)}</small>${actions(btn("Start cart", "newOrder", "plus", "alt", r.store), r.uid === M.id || G.owner ? btn("Remove", "removeRequest", "", "plain", r.id) : "")}</div>`).join("") : "<h3>Need just one thing?</h3><p class='sub'>Choose a shortcut. We’ll let you know when a matching basket opens.</p>"+(active?templates.map(x=>btn(x,"quickRequest","","alt",x)).join(" "):btn("Find a circle","nav","users","alt","Circles")))}</div></div>`;
+ }</div><div><h2>Item requests</h2>${card(G?.requests?.length ? '<p class="audience">'+ic("users")+' Only members of '+esc(G.name)+' can see these requests.</p>'+G.requests.map(requestRow).join("") : "<h3>Need just one thing?</h3><p class='sub'>Choose a shortcut. We’ll let you know when a matching basket opens.</p>"+(active?templates.map(x=>btn(x,"quickRequest","","alt",x)).join(" "):btn("Find a circle","nav","users","alt","Circles")))}</div></div>`;
+}
+function requestRow(r){
+ const own=r.uid===M.id;
+ const match=S.orders.find(o=>o.gid===G.id&&o.status==="Open"&&o.until>now()&&o.until<=r.until&&o.store.toLowerCase()===r.store.toLowerCase()&&(!r.start||!o.start||(r.start<o.end&&r.end>o.start)));
+ const start=match?btn(match.joined?"View basket":"Review & join",match.joined?"view":"joinReview","arrow-right","",match.id):btn(own?"Start your own basket":"Start matching cart","fromRequest","plus","alt",r.id);
+ return '<div class="entry request-row">'+row("<b>"+esc(r.label)+"</b>",badge(own?"Your request":"Requested"))+
+ '<p>'+esc(own?"You":r.name)+' · '+esc(r.store)+' · up to '+money(r.max)+'</p>'+
+ '<small>Pickup · '+esc(slotLabel(r))+'</small><small>Request expires · '+esc(when(r.until))+'</small>'+
+ '<p class="sub">'+(match?(own?"A matching basket is open. Check that you’ve joined and added your item.":"A matching basket is open. The requester adds their own item."):own?"We’ll notify you when another member opens a matching basket. You still need to join and add your item.":"The requester must join the basket and add their item.")+'</p>'+
+ actions(start,own||G.owner?btn("Remove","removeRequest","","plain",r.id):"")+'</div>';
 }
 function reminder(o){
  const host=o.host===M.id;
@@ -388,7 +398,7 @@ function reminder(o){
  if(o.needsSettlement)return "Check the transfer, refund or dispute before continuing.";
  if(o.status==="Collecting" && o.deadline<=now())return host?(o.ready?"Payment window ended. Review and claim checkout.":"Payment window ended. Update the quote or review unpaid buyers."):"Payment window ended. Check your balance with the organiser.";
  if(o.status==="Locked")return host?"Prepare a quote or cancel the cart.":"Waiting for the organiser’s quote. Review your items or withdraw.";
- if(o.status==="Pickup")return host?"Verify collections, then close and settle the order.":"Check your collection code and pickup time.";
+ if(o.status==="Pickup")return host?(Object.values(o.people).every(p=>p.removed||p.collected)?"Everyone has collected. Select Close & settle to finish.":"Check collection codes, then close and settle the order."):"Check your collection code and pickup time.";
  if(o.status==="Placed" && o.end && o.end<now())return host?"Pickup overdue. Update the ETA or mark the order arrived.":"Pickup overdue. Check with the organiser.";
  return "";
 }
@@ -415,6 +425,10 @@ function ledgerRows(o){
   return Object.entries(o.people).filter(([i])=>i!==o.host && (host || i===M.id)).map(([,p])=>p);
 }
 function paymentDashboard(orders,detail=false){
+ if(!detail){
+   const incoming=orders.filter(o=>o.host===M.id),outgoing=orders.filter(o=>o.host!==M.id);
+   return paymentDashboard(incoming,true)+paymentDashboard(outgoing,true);
+ }
  const sums=new Map();
  for(const o of orders){
   if(!o.joined || (!o.version && !o.excluded))continue;
@@ -431,9 +445,11 @@ function paymentDashboard(orders,detail=false){
   }
  }
  if(!sums.size)return "";
- return card('<h2>Payments</h2><p class="sub">'+(detail?(orders[0].host===M.id?"Contributions from buyers":"Your transfers"):"Your transfers and collections across listed orders")+' · manually confirmed</p>'+
- [...sums].map(([currency,values])=>'<div class="paystats">'+values.map((n,i)=>'<div><small>'+["Paid","Pending","Disputed","Refunded","In progress","Refund owed"][i]+'</small><b>'+money(n,currency)+'</b></div>').join("")+'</div>').join("")+
- '<small>Paid is the total received before refunds. Disputed shows the affected share or payment. Figures can overlap.</small>');
+ const host=orders[0].host===M.id;
+ const labels=host?["Received","To collect","Disputed","Refunded","In progress","Refund owed"]:["Paid","You owe","Disputed","Refunded","In progress","Refund expected"];
+ return card('<h2>'+(host?"Buyer payments":"Your payments")+'</h2><p class="sub">'+(host?"Only other buyers are included.":"Only your own transfers are included.")+'</p>'+
+ [...sums].map(([currency,values])=>'<div class="paystats">'+values.map((n,i)=>'<div><small>'+labels[i]+'</small><b>'+money(n,currency)+'</b></div>').join("")+'</div>').join("")+
+ '<small>Confirmed transfers are shown before refunds. Disputes can overlap with other totals.</small>');
 }
 function paymentLog(o){
  const entries=ledgerRows(o).flatMap(p=>(p.payments||[]).map(e=>({...e,name:p.name}))).reverse().sort((a,b)=>b.at-a.at);
@@ -451,6 +467,7 @@ function qrEligible(o,p){
   !p.removed && !p.issue && !p.refunding && !p.sent && p.due>p.paid && now()<o.deadline;
 }
 function approvalButtons(o,p){
+ if(o.host===M.id)return p.approved?badge("Bill approved"):btn("Approve final bill","approve","","");
  if(p.approved || (o.host!==M.id && p.due>p.paid && now()>=o.deadline))return "";
  if(!qrEligible(o,p))return btn("Approve "+money(p.due),"approve","","");
  return btn("Approve & show QR · "+money(p.due-p.paid),"approve","","","qr")+
@@ -731,8 +748,10 @@ function detail() {
   let pay = (
     i,
     m,
-  ) => `<div class="entry">${row("<b>" + esc(m.name) + (i === M.id ? " (you)" : "") + "</b>", badge(m.removed ? "Excluded" : m.collected ? "Collected" : m.approved ? "Approved" : "Waiting", !m.approved))}
- ${o.version ? `<small>Items ${money(m.base || 0)} − ${money(m.discount || 0)} + fees ${money(m.fee || 0)}</small>${row("<b>Due " + money(m.due) + "</b>", i === o.host ? "Organiser" : "Received " + money(m.paid))}` : ""}
+  ) => `<div class="entry">${row("<b>" + esc(m.name) + (i === M.id ? " (you)" : "") + "</b>", badge(m.removed ? "Excluded" : m.collected ? "Collected" : i===o.host?"Organiser":m.approved ? "Approved" : "Waiting", i!==o.host&&!m.approved))}
+ ${o.version ? `<small>Items ${money(m.base||0)}${m.discount?" − "+money(m.discount)+" discount":""}${m.fee?" + "+money(m.fee)+" fees":""}</small>`+
+ (i===o.host?'<p class="own-cost"><b>Your item cost · '+money(m.due)+'</b><small>No transfer needed. Your share is part of the store bill.</small></p>':
+ row("<b>Share "+money(m.due)+"</b>",m.refunding?"Refund in progress":m.paid>m.due?"Refund due":m.issue?"Under review":m.sent||m.attempt?"In progress":m.due===m.paid?"Settled":(h?"To collect ":"You owe ")+money(m.due-m.paid))) : ""}
  ${m.issue ? '<p class="error">' + esc(m.issue) + "</p>" : ""}
  ${m.attempt ? "<p>Transfer in progress · "+money(m.attempt.amount)+"</p>" : ""}
  ${signalRow(h,i,m)}
@@ -740,7 +759,7 @@ function detail() {
  ${m.pending ? "Merchant refund pending · " + money(m.pending) : ""}
  ${m.refunding ? "Refund sent · " + money(m.refunding) : m.paid > m.due ? "Refund owed · " + money(m.paid - m.due) : ""}
  ${m.collector ? "Collector · " + esc(m.collector) : ""}
- ${actions(h && m.sent ? a("Confirm received", "received", "", "", i) + a("Not found", "rejectPayment", "", "warn", i) : "", h && i !== M.id && m.paid > m.due && !m.refunding ? a("Mark refund sent", "refund", "", "alt", i) : "", h && placed && !m.removed ? (m.pending ? a("Credit received", "creditReceived", "", "alt", i) : a("Missing item", "credit", "", "alt", i)) : "", h && pickup && !m.collected && !m.removed ? a("Check code", "collect", "", "", i) : "", h && i !== M.id && !m.removed && !m.sent && !m.attempt && !m.issue && (locked || buy) && (now()>=(o.deadline||o.until) && (!o.version || m.paid<m.due || (!m.approved && !m.paid))) ? a("Exclude", "exclude", "", "warn", i) : "")}</div>`;
+ ${actions(h && m.sent ? a("Confirm received", "received", "", "", i) + a("Not found", "rejectPayment", "", "warn", i) : "", h && i !== M.id && m.paid > m.due && !m.refunding ? a("Mark refund sent", "refund", "", "alt", i) : "", h && placed && !m.removed && (m.due||m.pending) ? (m.pending ? a("Credit received", "creditReceived", "", "alt", i) : a("Record store credit", "credit", "", "alt", i)) : "", h && pickup && !m.collected && !m.removed ? a("Check code", "collect", "", "", i) : "", h && i !== M.id && !m.removed && !m.sent && !m.attempt && !m.issue && (locked || buy) && (now()>=(o.deadline||o.until) && (!o.version || m.paid<m.due || (!m.approved && !m.paid))) ? a("Exclude", "exclude", "", "warn", i) : "")}</div>`;
   return (
     row(a("Orders", "nav", "arrow-left", "plain", "Orders")) + (reminder(o)?'<div class="order-hint">'+ic("info")+" "+esc(reminder(o))+"</div>":"") +
     tracker(o,p,h)+'<div class="split"><div id="basket-items">'+
@@ -796,7 +815,7 @@ function detail() {
             (o.placeBy < now() ? " · Overdue. Report if unresolved." : "")
           : "") +
         (buy && !p.removed
-          ? `${!h?payeeNote(o):""}<h3>Quote v${o.version} · ${money(o.bill)}</h3><p>${now()>=o.deadline?"Window closed":"Approve and pay by"} · ${time(o.deadline)}. Direct transfer to ${esc(o.pay)}${o.upi?" · "+esc(o.upi):""}. Verify the recipient independently. Payments are not protected.</p>${actions(approvalButtons(o,p), a("Compare solo price", "compare"))}${paymentActions(o,p)}`
+          ? `${!h?payeeNote(o):""}<h3>Quote v${o.version} · ${money(o.bill)}</h3><p>${now()>=o.deadline?"Window closed":"Approve and pay by"} · ${time(o.deadline)}. ${h?"Your share is included in the store bill. No self-payment is needed.":"Direct transfer to "+esc(o.pay)+(o.upi?" · "+esc(o.upi):"")+". Verify the recipient independently."}</p>${actions(approvalButtons(o,p), a("Compare solo price", "compare"))}${paymentActions(o,p)}`
           : "") +
         (pickup && !p.collected && !p.removed
           ? `<p>Collection code · ${badge(p.code)}</p>${a("Nominate collector", "delegate")}`
@@ -810,7 +829,7 @@ function detail() {
           s !== "Closed"
             ? p.issue
               ? a("Resolve my issue", "resolve")
-              : p.reviewedVersion===(o.version||0) ? "" : a("Dispute", "issue", "", "warn")
+              : h || p.reviewedVersion===(o.version||0) ? "" : a("Dispute", "issue", "", "warn")
             : "",
           a("Contact reviewer", "report", "", "alt", o.id),
         ),
@@ -883,6 +902,21 @@ function payoutPanel(){
    field("upi","Your receiving UPI ID",p?.upi||"","text",true,'maxlength="100" placeholder="name@bank"')+
    "<p>Buyers see these details. Sign back in and confirm within 15 minutes. Finish any active collections first.</p>","Sign in again to save")+"</details>");
 }
+function supportPanel(){
+ const mine=S.cases.filter(c=>c.uid===M.id);
+ const inbox=S.admin?S.cases.filter(c=>c.uid!==M.id):[];
+ function ticket(c){
+   const own=c.uid===M.id;
+   return '<article class="ticket">'+row("<b>"+esc(c.ref)+"</b>",badge(c.answer?"Answered":"Awaiting review",!c.answer))+
+   '<small>'+esc(time(c.stamp))+'</small><p>'+esc(c.body)+'</p>'+
+   (c.answer?'<div class="answer"><b>Response</b><p>'+esc(c.answer)+'</p></div>':"")+
+   (!own&&!c.answer?actions(btn("Respond","answer","reply","alt",c.id)):own&&c.answer?actions(btn("Appeal","report","","alt",c.id)):"")+'</article>';
+ }
+ return reviewQueue()+row("<h2>My support requests</h2>",btn("New report","report","plus","alt","General"))+
+ '<p class="sub">Questions and reports go to support. Circle members cannot see them.</p>'+
+ (mine.map(ticket).join("")||'<small>No requests yet.</small>')+
+ (S.admin?'<section class="review-inbox"><h2>Reviewer inbox</h2><small>Requests from other users</small>'+(inbox.map(ticket).join("")||'<p>No requests to review.</p>')+'</section>':"");
+}
 function account() {
   return (
     '<h1>Account</h1>'+profileSummary()+'<div class="grid">' +
@@ -906,22 +940,13 @@ function account() {
           .map((i) => btn("Unblock " + i.slice(0, 6), "block", "", "alt", i))
           .join("")+"</details>",
     ) +
-    card(
-      reviewQueue() + "<h2>Support & appeals</h2>" +
-        btn("New report", "report", "", "alt", "General") +
-        S.cases
-          .map(
-            (c) =>
-              `<div class="entry"><small>${esc(c.ref)}</small><p>${esc(c.body)}</p><b>${esc(c.answer || "Awaiting review")}</b>${S.admin ? btn("Respond", "answer", "", "alt", c.id) : btn("Appeal", "report", "", "alt", c.id)}</div>`,
-          )
-          .join(""),
-    ) +
+    card(supportPanel()) +
     '</div><div class="pad" id="order-history">' + completedHistory() + "</div>"
   );
 }
-function fields(a, v) {
-  let until=clockFields("until","Order cutoff",now()+30*minutes),
-    slot=clockFields("start","Pickup from",now()+45*minutes)+clockFields("end","Pickup until",now()+90*minutes),
+function fields(a, v, request=null) {
+  let until=clockFields("until",a==="request"?"Request expires":"Order cutoff",Math.min(request?.until||Infinity,now()+30*minutes)),
+    slot=clockFields("start","Pickup from",request?.start||now()+45*minutes)+clockFields("end","Pickup until",request?.end||now()+90*minutes),
     store = field("store", "Delivery app or store", v || "Blinkit"),
     l = O?.lines.find((l) => l.id === v);
   switch (a) {
@@ -938,7 +963,7 @@ function fields(a, v) {
       );
     case "request":
       return (
-        shortcuts()+field("label", "Item, pack size and quantity") +
+        '<p class="audience">Members of '+esc(G.name)+' will see your name, item, store, budget and times. Posting a request does not place an order.</p>'+shortcuts()+field("label", "Item, pack size and quantity") +
         store +
         cash("max", "Maximum total") +
         until +
@@ -989,7 +1014,7 @@ function fields(a, v) {
     case "collect":
       return field("code", "Buyer’s collection code");
     case "credit":
-      return cash("amount", "Expected merchant refund");
+      return "<p>Use this only if the store owes a refund for a missing or returned item. This does not send money.</p>"+cash("amount", "Expected merchant refund");
     case "compare":
       return cash("solo", "Your solo price including fees")+"<small>Saved privately for your savings estimate. Enter a price for the same items.</small>";
     case "delegate":
@@ -1005,6 +1030,12 @@ function fields(a, v) {
   }
 }
 async function run(a, v = "", d = null) {
+  if(a==="fromRequest"){
+    const r=G?.requests?.find(x=>x.id===v);
+    if(!r||r.until<=now())return toast("This request has expired. Refresh the board.");
+    if(r.until<now()+60000)return toast("Less than a minute remains. Ask the requester to extend their window.");
+    return modal("Start a matching cart",form("newOrder",'<p>'+esc(r.label)+' · '+esc(r.name)+'</p><small>Keep the same store, a cutoff by '+esc(when(r.until))+' and an overlapping pickup window. The requester joins separately.</small>'+fields("newOrder",r.store,r),"Create basket"));
+  }
   if(a==="quickRequest"){
     await run("request");
     const sample=[...dlg.querySelectorAll("[data-template]")].find(x=>x.dataset.template===v);
@@ -1297,7 +1328,7 @@ async function run(a, v = "", d = null) {
         {
           item: "Cart item",
           newOrder: "Start a group order",
-          request: "Request an item",
+          answer:"Reply to support request",credit:"Record a store credit",request: "Request an item",
           create: "Create a circle",
           quote: "Enter final bill",
           sent: "Record transfer",
@@ -1441,6 +1472,7 @@ async function run(a, v = "", d = null) {
   await refresh();
   if (a === "create" && d.anchor && !r.anchored) toast("Circle created. GPS was too imprecise, so its distance is unverified.");
   if((a==="startTransfer" || (a==="approve" && d.autoQR)) && O?.people[M.id]?.attempt)showPayment(O);
+  if(a==="request")toast("Request posted for members of "+G.name+".");
   if(a==="report")toast(r.emailStatus === "accepted" ? "Report saved. Email accepted by provider." : r.emailStatus === "demo" ? "Demo report saved; no email sent." : r.emailStatus ? "Report saved. Email unavailable; support can review it in Account." : "Report saved.");
   if(a==="issue")toast("Dispute recorded. Check Account for the reviewer’s response.");
   if(a==="sent")toast("Payment reported. Waiting for the organiser to confirm.");
@@ -1533,9 +1565,10 @@ setInterval(() => {
   if (
     S &&
     !busy &&
+    (page==="Home" || !!oid || !!room || Math.floor(Date.now()/5000)%2===0) &&
     !document.hidden &&
     !dlg.open && !document.querySelector("#gate-help[open]") &&
-    (room || (!$("input:focus") && !$("textarea:focus") && !$("#search") && !$("form input")?.value && page !== "Account"))
+    (room || (!$("input:focus") && !$("textarea:focus") && !$("#search") && !$("#root form input")?.value && page !== "Account"))
   )
     syncView();
-}, 10000);
+}, 5000);

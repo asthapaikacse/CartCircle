@@ -101,4 +101,12 @@ test('independent review, exclusion deadline, durable history, chat location and
  const updated=(await host('state')).orders[0];
  assert.equal(updated.status,'Locked');assert.equal(updated.people[who].removed,true);
  assert(!updated.reviews);
+ const own=await review("report",{ref:"General",body:"Test message"});
+ const other=await buyer("report",{ref:"General",body:"Please help"});
+ await review("answer",{case:own.ticketId,answer:"My own reply"},409);
+ await buyer("answer",{case:other.ticketId,answer:"Wrong role"},403);
+ await review("answer",{case:other.ticketId,answer:"Resolved"});
+ await review("answer",{case:other.ticketId,answer:"Overwrite"},409);
+ assert.ok((await buyer("state")).cases.some(c=>c.answer==="Resolved"));
+ assert.ok((await buyer("state")).alerts.some(x=>x.body.includes("Support replied")));
 });

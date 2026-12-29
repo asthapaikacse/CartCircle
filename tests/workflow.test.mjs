@@ -101,6 +101,10 @@ test("three accounts, one out of range, settlement and pickup", async () => {
     until: Date.now() + 600000,
     slot: "7pm",
   });
+  const board=async who=>(await who("state")).circles.find(c=>c.id===gid).requests;
+  assert.equal((await board(h))[0].label,"Milk");
+  assert.equal((await board(m))[0].label,"Milk");
+  assert.equal(await board(far),undefined);
   oid = (
     await h("newOrder", {
       store: "Market",
@@ -111,6 +115,8 @@ test("three accounts, one out of range, settlement and pickup", async () => {
     })
   ).oid;
   assert.equal((await m("state")).orders.length, 1);
+  assert.equal((await m("state")).alerts.filter(a=>a.body.includes("matching Market")).length,1);
+  assert.equal((await h("state")).orders[0].people[who],undefined);
   const move = async (f, a, d = {}) => {
     await f(a, d);
     rev++;

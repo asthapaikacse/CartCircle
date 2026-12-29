@@ -67,7 +67,7 @@ function gateAnswer(input,ctx={}){
  if(/\b(chat|message|messages|reply)\b/.test(q))return reply("Select a joined circle, then Chat. For a location-based circle, check in first. Use Reply beneath a message to keep the conversation together.","Circles");
  if(/\b(circle|circles|group|community|join|invite|hostel)\b/.test(q))return reply("Open Circles and search for your hostel, PG or area. Choose Join, request approval, or create a circle with a public pickup point.","Circles");
  if(/\b(order|cart|buy|item|items|delivery|blinkit|zepto)\b/.test(q))return reply("Choose a circle. On Home, open a live cart or select Start order. Add your items, quantity and maximum price. The organiser places the purchase separately with the store.","Home");
- if(/\b(report|bug|support|complaint|block|human|contact)\b/.test(q))return reply("For a private ticket, sign in and go to Account → Support & appeals → New report. To report or block a chat participant, use the controls under their message. I don’t send reports.","Account");
+ if(/\b(report|bug|support|complaint|block|human|contact)\b/.test(q))return reply("For a private ticket, sign in and go to Account → My support requests → New report. To report or block a chat participant, use the controls under their message. I don’t send reports.","Account");
  return reply("I can help with circles, orders, pickup, QR payments, refunds and account settings. Try “Where is my pickup?” or choose a topic below.");
 }
 document.addEventListener("DOMContentLoaded",()=>{

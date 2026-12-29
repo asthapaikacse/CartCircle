@@ -725,3 +725,21 @@ main .row>*,.card,.welcome h2,.tracker,.actions,dialog{overflow-wrap:anywhere}
 .card button[data-a=quickRequest]{margin:3px 0}
 .paystats div{min-width:0}
 @media(max-width:380px){.hero .actions{flex-direction:column;align-items:stretch}.welcome h2{font-size:20px}}
+
+/* Keep both send controls usable on narrow phones. */
+#gate-help form,.thread-compose{display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:8px;align-items:center}
+#gate-help form input,.thread-compose>input{width:100%;min-width:0;min-height:48px}
+#gate-help form button,.thread-compose>button{width:auto;min-width:78px;padding:0 17px;min-height:48px;white-space:nowrap;word-break:normal;overflow-wrap:normal}
+.audience,.own-cost,.answer{padding:12px 14px;background:var(--soft);border-radius:14px;line-height:1.5;font-size:14px}
+.own-cost small,.request-row>small,.ticket>small{display:block;margin-top:5px}
+.request-row p,.ticket p{margin:8px 0;white-space:pre-wrap}
+.ticket,.review-inbox{margin-top:18px;border-top:1px solid var(--line);padding:18px 0 0}
+.ticket .row{gap:10px;align-items:baseline}
+.ticket .badge{white-space:nowrap}
+.ticket>.actions{margin-top:12px}
+.review-inbox h2{margin-bottom:4px}
+@media(max-width:390px){
+ #gate-help form button,.thread-compose>button{min-width:68px;padding:0 12px}
+ #gate-help h2{font-size:18px}
+ #gate-help form input{padding-inline:9px}
+}
