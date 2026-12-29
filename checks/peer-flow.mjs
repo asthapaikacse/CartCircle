@@ -20,6 +20,12 @@ async function member(name){
  const auth={terms:revision,privacy:revision,email:name+seed+'@example.org',name};
  const {pin}=await call('login',auth);
  await call('verify',{...auth,pin});
+ if(name==='Riya'){
+  await call('preparePayout',{bankName:'Riya',upi:'riya@example'});
+  const login=await call('login',auth);
+  await call('verify',{...auth,pin:login.pin});
+  await call('confirmPayout',{draft:(await call('state',{})).me.pendingPayout.id});
+ }
  await exec('refresh()');
  return {exec,call,root,dlg,canvas,copy:()=>copied,id:exec('M.id'),click:async(a,v='',d=null)=>exec('run('+[a,v,d].map(x=>JSON.stringify(x)).join(',')+')')};
 }
@@ -28,7 +34,7 @@ const {gid}=await h.call('create',{name:'North campus',rules:'Meet in public',pi
 await p.call('join',{gid});
 await h.click('peerOpen');await h.click('peerNew');
 assert.match(h.dlg.innerHTML,/Nila/);
-await h.click('peerCreate','',{recipient:gid+':'+p.id,rupees:'32.75',upi:'riya@example',reason:'Snacks <test>'});
+await h.click('peerCreate','',{recipient:gid+':'+p.id,rupees:'32.75',reason:'Snacks <test>'});
 await p.click('peerOpen');
 assert.match(p.root.innerHTML,/Snacks &#60;test&#62;/);
 const key=p.exec('S.payments.active[0].id');
@@ -40,8 +46,8 @@ async function act(person,step,d=null){
 await act(p,'accept');await act(p,'begin');
 assert.ok(p.canvas.width>300);
 await p.click('peerCopy',key);assert.equal(p.copy(),'riya@example');
-await act(p,'submit',{reference:'TXN123456'});
-await act(h,'missing');await act(p,'submit',{reference:'TXN123457'});
+await act(p,'submit',{reference:'123456789016'});
+await act(h,'missing');await act(p,'submit',{reference:'123456789017'});
 await act(h,'received');
 await p.click('peerFilter','History');
 for(const person of [h,p])assert.match(person.root.innerHTML,/Received/);

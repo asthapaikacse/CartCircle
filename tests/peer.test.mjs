@@ -25,9 +25,18 @@ test("private member requests, roles, duplicate prevention, recovery and history
   call.id=(await call("state")).me.id;return call;
  }
  const h=await user("Host"),a=await user("First"),b=await user("Second"),c=await user("Other");
+ async function setup(upi){
+   await h("preparePayout",{bankName:"Example",upi});
+   await h("state",{},401);
+   const auth={terms:revision,privacy:revision,name:"Host",email:"Host@example.org"};
+   const {pin}=await h("login",auth);await h("verify",{...auth,pin});
+   const draft=(await h("state")).me.pendingPayout;
+   await h("confirmPayout",{draft:draft.id});
+ }
+ await setup("test@bank");
  gid=(await h("create",{name:"Example",rules:"Meet in public",pickup:"Gate",policy:"Open",tz:"Asia/Kolkata",currency:"INR"})).gid;
  await a('join');await b('join');
- const base={who:a.id,rupees:"32.75",reason:"Shared snacks",upi:"host@example"};
+ const base={who:a.id,rupees:"32.75",reason:"Shared snacks"};
  const create=(extra={},status=200)=>h("peerCreate",{...base,...extra},status);
  await create({who:c.id},403);await create({who:h.id},400);
  await create({rupees:"2.321"},400);await create({upi:"bad"},400);
@@ -45,11 +54,11 @@ test("private member requests, roles, duplicate prevention, recovery and history
  const starts=await Promise.all([step(a,"begin",2,{},0),step(a,"begin",2,{},0)]);
  assert.deepEqual(starts.map(s=>s.status).sort(),[200,409]);
  await step(h,"cancel",3,{},403);
- await step(a,"submit",3,{reference:"TXN123456"});
+ await step(a,"submit",3,{reference:"123456789016"});
  await step(a,"received",4,{checked:true},403);
  await step(h,"missing",4);
  await step(a,"begin",5,{},403);
- await step(a,"submit",5,{reference:"TXN123457"});
+ await step(a,"submit",5,{reference:"123456789017"});
  await step(h,"received",6,{checked:true});
  assert.equal((await view(a)).active.length,0);
  assert.equal((await view(h)).past[0].status,"Received");
@@ -58,12 +67,28 @@ test("private member requests, roles, duplicate prevention, recovery and history
  const next=await create();
  const update=(f,s,n,extra={},status=200)=>step(f,s,n,{requestId:next.requestId,checked:true,...extra},status);
  await update(a,'accept',1);await update(a,'begin',2);
- await update(a,'submit',3,{reference:'txn123457'},409);
- await update(a,'submit',3,{reference:'TXN123458'});
+ await update(a,'submit',3,{reference:'123456789017'},409);
+ await update(a,'submit',3,{reference:'123456789018'});
  await update(h,'missing',4);await update(a,'reversed',5);await update(h,'reopen',6);
  assert.equal((await view(a)).active[0].status,"Accepted");
  await update(h,"cancel",7);
+ const mod=await create();
+ const edit={requestId:mod.requestId,rupees:"43.90",reason:"Updated snacks"};
+ await step(a,"edit",1,edit,403);
+ await step(h,"edit",1,edit);
+ await step(a,"accept",1,edit,409);
+ await step(a,"accept",2,edit);
+ await step(h,"edit",3,edit,403);
+ await step(h,"cancel",3,edit);
+ await setup("new@bank");
  const last=await create();
- await step(a,"decline",1,{requestId:last.requestId});
- assert.equal((await view(a)).past.length,3);
+ await step(a,"accept",1,{requestId:last.requestId});
+ await step(a,"begin",2,{requestId:last.requestId},400);
+ await step(a,"begin",2,{requestId:last.requestId,payeeChecked:true});
+ await step(a,"reset",3,{requestId:last.requestId,checked:true});
+ await step(h,"cancel",4,{requestId:last.requestId});
+ assert.ok((await global.localDb.query("select * from payment_audit")).rows.length>15);
+ await assert.rejects(global.localDb.query("delete from payment_audit"),/Append-only/);
+ await assert.rejects(global.localDb.query("update used_payment_refs set ref='0'"),/Append-only/);
+ assert.equal((await view(a)).past.length,4);
 });

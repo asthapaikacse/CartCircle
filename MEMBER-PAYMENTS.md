@@ -1,5 +1,7 @@
 # GateBasket member payments
 
+See [PAYMENT-UPDATE.md](PAYMENT-UPDATE.md) for the current upgrade and settlement rules.
+
 ## Install
 
 The patch targets GateBasket-Completed-Orders-Full. Extract it in the project root next to package.json, preserving folders. Include lib/requests.mjs in the commit. Use the full archive instead if you skipped earlier releases. Keep private environment values in Vercel. Run npm ci, npm run build and npm test with Node 24. Push the reviewed changes to the branch connected to Vercel production. Check the latest deployment status and use your production URL.
@@ -8,7 +10,7 @@ No new keys are required. Test against a separate database first. On first API s
 
 ## Two-member walkthrough
 
-1. Join the same INR circle using two accounts. Go to Orders → Payments → Request money. Select a member, amount, reason and your receiving UPI ID. Do not request a cart balance a second time.
+1. Join the same INR circle using two accounts. Go to Orders → Payments → Request money. First save a receiving ID under Account → Receive money. Then select a member, amount and reason. Do not request a cart balance a second time.
 2. The member receives an in-app alert and can accept or decline. Only accepted requests contribute to ready balances. The receiver can cancel up to the start of payment.
 3. Choose Payment options. Use one method in an external UPI app. Verify the payee and amount before authorising. The ID alone does not fill the amount. Never paste a PIN or OTP into GateBasket.
 4. After a successful payment enter its bank reference. The recipient checks their bank statement before choosing Received or Not found. A reference alone is not proof of payment.

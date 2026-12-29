@@ -25,6 +25,15 @@ test("two concurrent UPI requests, targeted inbox, private records, dispute and 
   call.id=(await call("state")).me.id;return call;
  }
  const h=await user("Host"),a=await user("First"),b=await user("Second"),c=await user("Other");
+ async function setup(upi){
+   await h("preparePayout",{bankName:"Example",upi});
+   await h("state",{},401);
+   const auth={terms:revision,privacy:revision,name:"Host",email:"Host@example.org"};
+   const {pin}=await h("login",auth);await h("verify",{...auth,pin});
+   const draft=(await h("state")).me.pendingPayout;
+   await h("confirmPayout",{draft:draft.id});
+ }
+ await setup("test@bank");
  gid=(await h("create",{name:"Example",rules:"Meet in public",pickup:"Gate",policy:"Open",tz:"Asia/Kolkata",currency:"INR"})).gid;
  for(const u of [a,b,c])await u("join");
  oid=(await h("newOrder",{target:10000,slot:"evening",limit:6,store:"Shop",until:Date.now()+100000})).oid;
@@ -36,7 +45,11 @@ test("two concurrent UPI requests, targeted inbox, private records, dispute and 
  await move(h,"lock");
  const cart=async actor=>(await actor("state")).orders[0];
  const prices=Object.fromEntries((await cart(h)).lines.map(l=>[l.id,l.total]));
- await move(h,"quote",{prices,bill:5000,discount:0,fees:0,pay:"Example",upi:"test@bank",minutes:4});
+ await h("quote",{finalPrice:"50",prices},400);
+ await h("quote",{finalPrice:"50",receiver:c.id},400);
+ await a("quote",{finalPrice:"50"},403);
+ await move(h,"quote",{finalPrice:"50"});
+ await global.localDb.query("update carts set d=jsonb_set(d,'{deadline}',to_jsonb($1::bigint)) where id=$2",[Date.now()+240000,oid]);
  assert.equal(await cart(c),undefined);
  for(const actor of [h,a,b])await move(actor,"approve");
  const due=async actor=>(await actor("state")).alerts.filter(x=>x.body.includes("within 5 minutes")).length;
@@ -49,9 +62,18 @@ test("two concurrent UPI requests, targeted inbox, private records, dispute and 
  await move(h,"remind");
  const reminded=async who=>(await who("state")).alerts.some(x=>x.body.includes("Payment outstanding"));
  assert.equal(await reminded(a),false);assert.equal(await reminded(b),true);
- await move(a,"sent",{attemptId:attempt.id,reference:"TX-FIRST"});
+ await a("sent",{attemptId:attempt.id,reference:"123456"},400);
+ await h("sent",{attemptId:attempt.id,reference:"123456789012"},403);
+ await a("sent",{who:b.id,attemptId:attempt.id,reference:"123456789012"},403);
+ await move(a,"sent",{attemptId:attempt.id,reference:"123456789012"});
+ await a("received",{who:a.id},403);
  await move(h,"received",{who:a.id});
- assert(!JSON.stringify(await b("export")).includes("TX-FIRST"));
+ assert(!JSON.stringify(await b("export")).includes("123456789012"));
+ const {requestId}=await h("peerCreate",{who:b.id,rupees:"25",reason:"Separate expense"});
+ const update=(step,requestRev,extra={},code=200)=>b("peerUpdate",{requestId,requestRev,step,...extra},code);
+ await update("accept",1);await update("begin",2);
+ await update("submit",3,{reference:"123456789012"},409);
+ await update("reset",3,{checked:true});await h("peerUpdate",{requestId,requestRev:4,step:"cancel"});
  await move(a,"issue",{body:"Please check my payment"});
  assert.equal((await a("state")).cases.length,1);assert.equal((await b("state")).cases.length,0);
  await move(a,"resolve");

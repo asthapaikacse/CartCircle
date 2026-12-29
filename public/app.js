@@ -274,7 +274,7 @@ function render() {
       ),
     )
     .join("");
-  root.innerHTML = `<header><div class="bar">${brand}<nav>${nav}</nav><div class="actions">${check()}${btn(String(S.alerts.filter((x) => !x.seen).length || ""), "alerts", "bell", "plain")}</div></div></header><main>${room ? chat() : O ? detail() : page === "Home" ? home() : page === "Circles" ? circles() : page === "Orders" ? orders() : page==="Payments" ? requestView() : account()}</main>`;
+  root.innerHTML = `<header><div class="bar">${brand}<nav>${nav}</nav><div class="actions">${check()}${btn(String(S.alerts.filter((x) => !x.seen).length || ""), "alerts", "bell", "plain")}</div></div></header><main>${M.pendingPayout && page!=="Account"?card("A receiving ID change needs your review. "+btn("Review UPI change","nav","","","Account")):""}${room ? chat() : O ? detail() : page === "Home" ? home() : page === "Circles" ? circles() : page === "Orders" ? orders() : page==="Payments" ? requestView() : account()}</main>`;
   icons();
   if ($(".chat")) $(".chat").scrollTop = $(".chat").scrollHeight;
 }
@@ -365,13 +365,25 @@ function approvalButtons(o,p){
  return btn("Approve & show QR · "+money(p.due-p.paid),"approve","","","qr")+
    btn("Approve only","approve");
 }
+function referenceField(){
+ return field("reference","12-digit bank reference","","text",true,'inputmode="numeric" autocomplete="off" maxlength="12" minlength="12" pattern="[0-9]{12}"')+
+ "<p>Report only a successful transfer. Never enter a PIN, OTP, card number or bank password.</p>";
+}
+function payeeNote(r){
+ if(!r.upi)return "";
+ const warning=r.payoutVersion===1?"":r.payoutVersion>1?"Receiving details changed. Confirm the new ID directly with the recipient. ":"Older receiving ID. Confirm it directly with the recipient. ";
+ return "<p><strong>"+warning+"Before entering your PIN in your UPI app, check that the name matches "+esc(r.pay||r.receiverName)+".</strong> Stop if it differs. GateBasket cannot verify the bank name.</p>";
+}
+function checkNewID(r){
+ return r.payoutVersion===1 || confirm("New or previously unverified payment details. Have you independently confirmed "+r.upi+" for "+(r.pay||r.receiverName)+"?");
+}
 function showPayment(o){
  const p=o.people[M.id],t=p?.attempt;
  if(!t || !qrEligible(o,p) || t.version!==o.version || t.amount!==p.due-p.paid)
    return toast("Payment unavailable. Refresh and check your balance.");
  const uri=upiLink(o,t);
  modal("Pay "+money(t.amount,"INR"),
-  '<p>Check the recipient and amount in your UPI app before paying. Use only one method.</p><b>'+esc(o.pay)+'</b><p>'+esc(o.upi)+'</p>'+
+  payeeNote(o)+'<b>'+esc(o.pay)+'</b><p>'+esc(o.upi)+'</p>'+
   row("Your items",money(p.base))+row("Shared fees",money(p.fee))+
   row("Discount","−"+money(p.discount))+(p.paid?row("Already paid","−"+money(p.paid)):"")+
   row("<b>Pay now</b>","<b>"+money(t.amount)+"</b>")+
@@ -434,7 +446,7 @@ function requestCard(r){
  let buttons="",note="";
  switch(r.status){
  case "Requested":
-  buttons=payer?primary("Accept","accept")+action("Decline","decline"):action("Cancel request","cancel");
+  buttons=payer?primary("Accept","accept")+action("Decline","decline"):action("Edit request","edit")+action("Cancel request","cancel");
   note=payer?"Accept only if you recognise this expense. No money moves on acceptance.":"Waiting for the other member to accept.";break;
  case "Accepted":
   buttons=payer?primary("Payment options","begin"):action("Cancel request","cancel");
@@ -457,13 +469,14 @@ function requestCard(r){
  return card(row('<h2>'+esc(other)+'</h2>',badge(r.status,r.status!=="Received"))+
  '<small>'+esc(r.circle)+' · '+(payer?"To ":"From ")+esc(other)+' · '+time(r.events[0].at)+'</small>'+
  row('<b>'+esc(r.reason)+'</b>','<strong class="peer-money">'+money(r.amount,"INR")+'</strong>')+
+ (payer && ['Accepted','In progress'].includes(r.status)?payeeNote(r):'')+
  (r.reference?'<p>Bank reference · <b>'+esc(r.reference)+'</b></p>':'')+
  (note?'<p class="sub">'+note+'</p>':'')+actions(buttons)+
  '<details class="entry"><summary>Activity · '+r.events.length+'</summary><small>Request '+esc(r.id)+'</small>'+
- r.events.slice().reverse().map(e=>'<p>'+esc(e.event)+' · '+esc(e.by)+(e.reference?' · '+esc(e.reference):'')+'<br><small>'+esc(new Date(e.at).toLocaleString())+'</small></p>').join("")+'</details>');
+ r.events.slice().reverse().map(e=>'<p>'+esc(e.event)+(e.amount?' · '+money(e.amount,'INR')+' · '+esc(e.reason):'')+' · '+esc(e.by)+(e.reference?' · '+esc(e.reference):'')+'<br><small>'+esc(new Date(e.at).toLocaleString())+'</small></p>').join("")+'</details>');
 }
 function peerQR(r){
- modal("Pay "+money(r.amount,"INR"),'<b>'+esc(r.receiverName)+'</b><p>'+esc(r.upi)+'</p><canvas class="payqr" aria-label="UPI payment QR"></canvas>'+
+ modal("Pay "+money(r.amount,"INR"),payeeNote(r)+'<b>'+esc(r.receiverName)+'</b><p>'+esc(r.upi)+'</p><canvas class="payqr" aria-label="UPI payment QR"></canvas>'+
  actions(btn("Copy UPI ID","peerCopy","","",r.id))+
  '<p>Check the payee and amount in your payment app. Use either the QR or the ID once. Enter a PIN only in your UPI app.</p><p>After a successful transfer, close this window and enter the bank reference.</p><div class="error"></div>');
  drawQR(dlg.querySelector("canvas"),upiLink({upi:r.upi,pay:r.receiverName},{amount:r.amount,id:r.attempt}));
@@ -473,17 +486,18 @@ async function peerAction(a,v,d){
  if(a==="peerFilter"){peerFilter=v;historyPage=0;if(v==="History")await refresh();else render();return;}
  if(a==="peerPage"){historyPage=Number(v);return refresh();}
  if(a==="peerNew"){
+  if(!M.payout)return modal("Set up UPI","<p>Open Account → Receive money to save your UPI ID first.</p>");
   const opts=S.circles.filter(g=>g.member&&g.currency==="INR").flatMap(g=>Object.entries(g.members).filter(([i])=>i!==M.id&&!M.block?.includes(i)).map(([i,name])=>'<option value="'+esc(g.id+":"+i)+'">'+esc(g.name+" · "+name+" · "+i.slice(0,6))+'</option>'));
   if(!opts.length)return toast("Join an INR circle with another member first.");
   return modal("Request money",form("peerCreate",'<label>Who owes you?<select name="recipient" required><option value="">Choose a circle member</option>'+opts.join("")+'</select></label>'+
    field("rupees","Amount (₹)","","number",true,'min="0.01" max="1000000" step="0.01"')+
    field("reason","What was this for?","","text",true,'maxlength="140"')+
-   field("upi","Your receiving UPI ID","","text",true,'maxlength="100"')+
+   "<p>Receive at "+esc(M.payout.upi)+"</p>"+
    '<p>This member will see your UPI ID. This is an in-app notice only. Leave out expenses already covered by a cart.</p>',"Send request"));
  }
  if(a==="peerCreate"){
   const [circle,who]=d.recipient.split(":");
-  await api(a,{gid:circle,who,rupees:d.rupees,reason:d.reason,upi:d.upi});
+  await api(a,{gid:circle,who,rupees:d.rupees,reason:d.reason});
   dlg.close();peerFilter="All";historyPage=0;await refresh();return toast("Request sent.");
  }
  const [key,step]=v.split(":");
@@ -491,10 +505,15 @@ async function peerAction(a,v,d){
  if(!r)return toast("Refresh to check this request.");
  if(a==="peerCopy"){await navigator.clipboard.writeText(r.upi);return toast("UPI ID copied.");}
  if(step==="qr"){if(confirm("Only reopen if you have not paid and no transfer is pending."))peerQR(r);return;}
- if(step==="submit"&&!d)return modal("Bank reference",form("peerStep",'<p>'+esc(r.receiverName)+' · '+money(r.amount,"INR")+'</p>'+field("reference","Transaction reference from your bank","","text",true,'maxlength="40" minlength="6"')+'<p>Report only a successful transfer. Never enter an OTP or PIN.</p>',"Send for confirmation",v));
+ if(step==="edit"&&!d)return modal("Edit request",form("peerStep",
+  field("rupees","Amount (₹)",(r.amount/100).toFixed(2),"number",true,'min="0.01" step="0.01" max="1000000"')+
+  field("reason","What was this for?",r.reason,"text",true,'maxlength="140"')+
+  "<small>Your previous request stays in Activity. Leave out all financial credentials.</small>","Update request",v));
+ if(step==="submit"&&!d)return modal("Bank reference",form("peerStep",'<p>'+esc(r.receiverName)+' · '+money(r.amount,"INR")+'</p>'+referenceField(),"Send for confirmation",v));
  const checks={accept:"Accept this amount and reason?",decline:"Decline this request?",cancel:"Cancel this request?",begin:"Open payment instructions? Check you have no pending or successful payment for this expense.",received:"Have you verified the matching credit in your bank statement? This closes the request.",missing:"Have you checked your bank and found no matching credit?",reset:"Has your bank confirmed there is no debit or pending payment?",reversed:"Has your bank confirmed failure or reversal with no pending debit?",reopen:"Have you confirmed the payment failed or reversed and there is no credit or pending transfer? This allows a new attempt."};
  if(checks[step]&&!confirm(checks[step]))return;
- await api("peerUpdate",{requestId:key,requestRev:r.rev,step,checked:!!checks[step],reference:d?.reference});
+ if(step==="begin"&&!checkNewID(r))return;
+ await api("peerUpdate",{rupees:d?.rupees,reason:d?.reason,payeeChecked:step==="begin",requestId:key,requestRev:r.rev,step,checked:!!checks[step],reference:d?.reference});
  dlg.close();historyPage=0;
  if(["decline","cancel","received"].includes(step))peerFilter="History";
  else if(peerFilter==="To review")peerFilter="All";
@@ -697,7 +716,7 @@ function detail() {
             (o.placeBy < now() ? " · Overdue. Report if unresolved." : "")
           : "") +
         (buy && !p.removed
-          ? `<h3>Quote v${o.version} · ${money(o.bill)}</h3><p>${now()>=o.deadline?"Window closed":"Approve and pay by"} · ${time(o.deadline)}. Direct transfer to ${esc(o.pay)}${o.upi?" · "+esc(o.upi):""}. Verify the recipient independently. Payments are not protected.</p>${actions(approvalButtons(o,p), a("Compare solo price", "compare"))}${paymentActions(o,p)}`
+          ? `${!h?payeeNote(o):""}<h3>Quote v${o.version} · ${money(o.bill)}</h3><p>${now()>=o.deadline?"Window closed":"Approve and pay by"} · ${time(o.deadline)}. Direct transfer to ${esc(o.pay)}${o.upi?" · "+esc(o.upi):""}. Verify the recipient independently. Payments are not protected.</p>${actions(approvalButtons(o,p), a("Compare solo price", "compare"))}${paymentActions(o,p)}`
           : "") +
         (pickup && !p.collected && !p.removed
           ? `<p>Collection code · ${badge(p.code)}</p>${a("Nominate collector", "delegate")}`
@@ -767,6 +786,17 @@ function completedHistory(){
     (o.items.length?o.items.map(l=>row('<span>'+esc(l.label)+' × '+esc(l.qty)+'</span>',money(l.total,o.currency))).join(''):'<small>No retained personal items.</small>')+'</details>').join('')||empty('No orders in this view.'))+
     actions(current?btn("Newer","orderPage","","alt",current-1):"",S.completedMore?btn("Older","orderPage","","alt",current+1):""));
 }
+function payoutPanel(){
+ const x=M.pendingPayout,p=M.payout;
+ const current=p?"<p>Receiving as <b>"+esc(p.name)+"</b> · "+esc(p.upi)+"</p>":"<p>Save a receiving UPI ID for automatic QR codes and money requests.</p>";
+ return "<h2>Receive money</h2>"+current+(x?
+   "<p>Only confirm if you requested this change. Discard unfamiliar details.</p><b>"+esc(x.name)+" · "+esc(x.upi)+"</b>"+
+   actions(x.expires>now()?btn("Confirm receiving ID","confirmPayout","",""):"Expired",btn("Discard","discardPayout")):
+   '<details><summary>'+(p?"Change receiving ID":"Set up UPI")+'</summary>'+
+   form("preparePayout",field("bankName","Your name as shown in the UPI app",p?.name||"","text",true,'maxlength="70"')+
+   field("upi","Your receiving UPI ID",p?.upi||"","text",true,'maxlength="100" placeholder="name@bank"')+
+   "<p>Buyers see these details. Sign back in and confirm within 15 minutes. Finish any active collections first.</p>","Sign in again to save")+"</details>");
+}
 function account() {
   return (
     '<h1>Account</h1><div class="grid">' +
@@ -781,7 +811,7 @@ function account() {
             field("area", "Area", M.area, "text", false),
         ) +
         "<br>" +
-        actions(
+        payoutPanel()+actions(
           S.pushKey ? btn(M.push ? "Disable push" : "Enable push", "push") : "",
           btn("Clear check-in","clearLocation"),
           btn("Export data", "export"),
@@ -868,20 +898,13 @@ function fields(a, v) {
         field("link", "Product link (optional)", l?.link, "text", false)
       );
     case "quote":
-      return (
-        "<p>Use merchant prices after item discounts and tax. Enter zero for unavailable items. A new quote resets approvals.</p>" +
-        O.lines
-          .map((l) => cash(l.id, l.qty + " × " + l.label, l.total / unit()))
-          .join("") +
-        cash("discount", "Basket discount", 0) +
-        cash("fees", "Delivery and shared fees", 0) +
-        cash("bill", "Actual checkout total") +
-        field("pay", "Recipient name or manual transfer instructions", O.pay,"text",true,'maxlength="120"') +
-        (O.currency==="INR"?field("upi","Organiser UPI ID for automatic buyer QRs",O.upi||"","text",false,'maxlength="100" placeholder="name@bank"')+"<small>Enter the bank recipient name above. Check your ID carefully. Each buyer gets a personal QR on approval. Leave blank for manual transfers.</small>":"") +
-        field("minutes", "Approval and payment window (minutes)", 10, "number")
-      );
+      return "<p>Saved items · <b>"+money(O.lines.reduce((sum,l)=>sum+l.total,0))+"</b></p>"+
+        field("finalPrice","Final bill ("+cur()+")","","number",true,'min="0" step="'+(1/unit())+'" inputmode="decimal"')+
+        "<p>Enter the total shown by the store after all discounts and charges. We split savings by item value and extra costs equally among shoppers with items.</p>"+
+        "<p>"+(cur()==="INR"&&M.payout?"Receive via "+esc(M.payout.upi):"Manual settlement"+(cur()==="INR"?" · Set up UPI in Account for QR codes.":""))+"</p>"+
+        "<small>Everyone reviews their new share. The payment window is 10 minutes.</small>";
     case "sent":
-      return "<p>Only report a successful bank transfer. Never enter a PIN or OTP.</p>"+field("reference", "Bank transaction reference","","text",true,'maxlength="80"');
+      return referenceField();
     case "placed":
       return (
         field("reference", "Merchant order reference") +
@@ -909,6 +932,15 @@ function fields(a, v) {
   }
 }
 async function run(a, v = "", d = null) {
+  if(a==="preparePayout"){
+    if(!confirm("Sign out on all devices? Sign back in with the same account, then open Account to confirm the receiving ID."))return;
+    await api(a,d);location.replace("/");return;
+  }
+  if(a==="confirmPayout"||a==="discardPayout"){
+    const x=M.pendingPayout;
+    if(!x || (a==="confirmPayout"&&!confirm("Receive future payments at "+x.upi+" ("+x.name+")?")))return;
+    await api(a,{draft:x.id});await refresh();return toast(a==="confirmPayout"?"Receiving ID saved.":"Change discarded.");
+  }
   if(a==="historyFilter" || a==="orderPage"){
     if(a==="historyFilter"){orderFilter=v;orderPage=0;}else orderPage=Number(v);
     const user=M.id;
@@ -1171,7 +1203,7 @@ async function run(a, v = "", d = null) {
           newOrder: "Start a group order",
           request: "Request an item",
           create: "Create a circle",
-          quote: "Confirm checkout prices",
+          quote: "Enter final bill",
           sent: "Record transfer",
           placed: "Confirm purchase",
         }[a] || a,
@@ -1210,15 +1242,16 @@ async function run(a, v = "", d = null) {
       d.override = true;
     }
   }
+  if(a==="startTransfer" || (a==="approve" && d.autoQR)){
+    if(!checkNewID(O))return;
+    d.payeeChecked=true;
+  }
   for (let k of ["qty", "limit", "radius", "minutes"])
     if (k in d) d[k] = Number(d[k]);
   for (let k of [
     "total",
     "target",
     "max",
-    "bill",
-    "fees",
-    "discount",
     "amount",
     "solo",
   ])
@@ -1249,11 +1282,6 @@ async function run(a, v = "", d = null) {
       !confirm("Similar circle nearby. Create anyway?")
     )
       return;
-  }
-  if (a === "quote") {
-    d.prices = {};
-    for (let l of O.lines)
-      d.prices[l.id] = Math.round(Number(d[l.id]) * unit());
   }
   if (a === "joinOrder") {
     d.oid = v;

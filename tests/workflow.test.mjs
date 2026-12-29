@@ -74,7 +74,7 @@ test("three accounts, one out of range, settlement and pickup", async () => {
   assert.equal((await h("create",{...base,name:"Imprecise",anchor:true})).anchored,false);
   await h("clearLocation");
   await m("clearLocation");
-  gid=(await h("create",{...base,area:"",anchor:true})).gid;
+ gid=(await h("create",{...base,area:"",anchor:true})).gid;
   const found=(await m("state",{query:"Green Park"})).circles;
   assert.equal(found.length,1);
   assert.equal(found[0].band,0);
@@ -126,17 +126,10 @@ test("three accounts, one out of range, settlement and pickup", async () => {
   await move(h, "lock");
   assert.equal((await m("state")).me.exp,undefined);
   let o = (await h("state")).orders[0];
-  await move(h, "quote", {
-    prices: Object.fromEntries(o.lines.map((l) => [l.id, l.total])),
-    fees: 600,
-    discount: 0,
-    bill: 20600,
-    pay: "Host",
-    minutes: 10,
-  });
+  await move(h, "quote", {finalPrice:"206"});
   await move(h, "approve");
   await move(m, "approve");
-  await move(m, "sent", { reference: "bank" });
+  await move(m, "sent", { reference: "123456789012" });
   await h("claim", {}, true);
   await move(h, "received", { who });
   await move(h, "claim");

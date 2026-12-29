@@ -7,7 +7,7 @@ import {project} from "../lib/core.mjs";
 test("automatic QR after approval uses personal net amount and a unique attempt",()=>{
  const o={id:"order",host:"h",currency:"INR",status:"Locked",rev:0,history:[],
  people:{h:person("Organiser"),a:person("Buyer A"),b:person("Buyer B")},
- lines:[{uid:"a",id:"milk",qty:2,max:5000},{uid:"b",id:"bread",qty:1,max:8000}]};
+ lines:[{uid:"a",id:"milk",total:2000,qty:2,max:5000},{uid:"b",id:"bread",total:6000,qty:1,max:8000}]};
  const now=Date.now();
  const go=(u,action,extra={})=>change(o,{action,rev:o.rev,...extra},u,u,now);
  o.people.a.paid=500;

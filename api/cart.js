@@ -1,3 +1,4 @@
+import {paymentSetup,payoutAction,paymentText,audit,reserve,quoteInput} from "../lib/payments.mjs";
 import {archiveDue,archiveReason,duplicate} from "../lib/lifecycle.mjs";
 import {requestSchema,balances,peer} from "../lib/requests.mjs";
 import {completedSummary} from "../lib/completed.mjs";
@@ -56,6 +57,7 @@ const setup = () =>
   tx(async (q) => {
     await q("select pg_advisory_xact_lock(54018)");
     for (let s of (schema+requestSchema).split(";")) if (s.trim()) await q(s);
+    await paymentSetup(q);
   });
 const token = (g, t) =>
   String(
@@ -94,6 +96,7 @@ async function main(q, b, user, now) {
   const save = () => q("update users set profile=$1 where id=$2", [f, u]);
   const admin = !!email && env.REVIEWER_EMAIL?.trim().toLowerCase() === email;
   const reviewer = admin || (!!email && env.BACKUP_REVIEWER_EMAIL?.trim().toLowerCase() === email);
+  if(["preparePayout","confirmPayout","discardPayout"].includes(a))return payoutAction(q,b,user,now);
   if(a==="peerCreate" || a==="peerUpdate")return peer(q,b,user,now,notify);
   if(["state","deleteAccount"].includes(a))await archiveDue(q,u,now);
   if (a === "clearLocation") {
@@ -523,6 +526,7 @@ async function main(q, b, user, now) {
     };
     const existing=await duplicate(q,g.id,o.store,now);
     if(existing && existing!==b.confirmDuplicate)return {duplicate:existing};
+    await audit(q,o.id,u,"newOrder",now,{to:o.status});
     await q("insert into carts values($1,$2,$3,$4)", [o.id, g.id, o, now]);
     for (let r of g.requests.filter(
       (r) =>
@@ -599,6 +603,7 @@ async function main(q, b, user, now) {
     (o.reviews??=[]).push({caseId,reviewer:u,who:b.who,reason,at:now});
     buyer.issue="";delete buyer.caseId;o.rev++;
     await q("update carts set d=$1,updated=$2 where id=$3",[o,now,o.id]);
+    await audit(q,o.id,u,a,now,{caseId,target:b.who});
     await notify(q,[...new Set([b.who,o.host])],o.store+" · Reviewer cleared a dispute. Payment and refund amounts are unchanged.");
     return {};
   }
@@ -626,7 +631,23 @@ async function main(q, b, user, now) {
   }
   if (["item", "remove"].includes(a)) localOnly();
   if(a==="startTransfer" || (a==="approve" && b.autoQR===true))localOnly();
+  const oldStatus=o.status,previousAttempt=o.people[u]?.attempt?.id;
+  if((a==="startTransfer" || (a==="approve" && b.autoQR===true)) && o.payoutVersion!==1)ok(b.payeeChecked===true,"Confirm the receiving ID first.");
+  if(a==="quote")b={action:a,rev:b.rev,...quoteInput(o,b,user)};
+  if(a==="issue")paymentText(b.body,400);
+  if(a==="sent"){
+    ok(u!==o.host && o.people[u] && !o.people[u].removed,"Payer only",403);
+    ok(!b.who || b.who===u,"Only report your own transfer.",403);
+  }
   change(o, b, u, name, now);
+  if(a==="sent")await reserve(q,o.id,b.reference);
+  if(oldStatus!==o.status || ["approve","quote","received","rejectPayment","sent","startTransfer","resetTransfer","refund","refundOk","issue","resolve","credit","creditReceived","exclude","withdraw"].includes(a)){
+    const target=["received","rejectPayment","refund","credit","creditReceived","exclude"].includes(a)?b.who:u;
+    const m=o.people[target];
+    await audit(q,o.id,u,a,now,{from:oldStatus,to:o.status,version:o.version,rev:o.rev,target,receiver:o.host,bill:o.bill,
+      shares:a==="quote"?Object.entries(o.people).map(([uid,p])=>({uid,base:p.base,fee:p.fee,discount:p.discount,due:p.due})):undefined,
+      pending:m?.pending,due:m?.due,paid:m?.paid,sent:m?.sent,attempt:m?.attempt?.id||previousAttempt,refund:m?.refunding,recipientVersion:o.payoutVersion});
+  }
   if (a === "joinOrder" && o.start) {
     o.people[u].from = b.availableFrom;
     o.people[u].to = b.availableTo;
@@ -738,6 +759,10 @@ async function handler(req, res) {
     try { b=JSON.parse(b); } catch { ok(false,'Invalid JSON'); }
   }
   ok(b && typeof b==='object' && !Array.isArray(b));
+  if(["peerCreate","peerUpdate","quote","approve","received","sent","startTransfer","resetTransfer","refund","refundOk","preparePayout","confirmPayout","rejectPayment","issue","resolve"].includes(b.action)){
+    ok(!Object.keys(b).some(k=>/pin|otp|password|passcode|card|cvv|secret/i.test(k)),"Never enter payment credentials here.");
+    ok(!["receiver","payer","status","paid","due","attempt","receiverName","amount","payoutVersion"].some(k=>k in b),"Payment details are set by the server.");
+  }
   if(b.action==="removePost")b.mid=messageId(b.mid);
   for(const key of ["before","after"])if(b[key]!=null && b[key]!=="")b[key]=messageId(b[key]);
   ok(!(b.after && b.before));
@@ -900,7 +925,7 @@ async function handler(req, res) {
     out.emailStatus = local ? "demo" : await sendSupportMail(ticket, env);
     if (out.emailStatus !== "accepted" && !local) console.warn("Support email not accepted", ticket.id, out.emailStatus);
   }
-  if(["logout","deleteAccount"].includes(a))res.setHeader("Set-Cookie","cc=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"+(local?"":"; Secure"));
+  if(["logout","deleteAccount","preparePayout"].includes(a))res.setHeader("Set-Cookie","cc=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"+(local?"":"; Secure"));
   if (env.VAPID_PRIVATE_KEY && a === "state" && Math.random() < 0.15) {
     const jobs = await tx((q) =>
       q(

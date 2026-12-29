@@ -1,5 +1,7 @@
 # GateBasket
 
+See [PAYMENT-UPDATE.md](PAYMENT-UPDATE.md) for the current upgrade and settlement rules.
+
 A mobile-first web app for neighbours to combine shopping lists, approve a shared bill and arrange collection. One organiser buys from the store manually. GateBasket records direct transfers. No store login, stored funds, payment processor or automatic bank verification is involved.
 
 ## Try it on Windows
@@ -16,7 +18,7 @@ Wait for the server to print its URL and open http://127.0.0.1:3000. If PowerShe
 1. In a normal browser window, use a test name and email such as host@example.test. Read the terms and privacy notice and confirm both boxes before requesting a code. Enter the six digits displayed above the input. Go to Circles. No GPS is needed. Create an open circle with a public gate, area and access instructions. Type any public pickup name. Optionally check in at the landmark and select the GPS discovery checkbox to save a rounded centre. Community chat shows the current circle point and order chat shows the point saved when that order was created. The bot reminder appears once per view without adding posts to history.
 2. Start a Blinkit order with target 200, at least two seats, and a cutoff earlier than the pickup window. Add groceries worth 180, quantity 1, maximum 190. Prices are totals for the entire line.
 3. Open a private window with a second email. Search by name, join the circle and review the order. Confirm overlapping availability. Add milk for 20 with a maximum of 25. A new group may take 10 seconds to appear.
-4. Refresh the organiser’s order. Lock the cart. Enter actual line prices, 0 discount, 6 fees and 206 total. Enter a fictional recipient in the demo. Check that shares are 183 and 23. Both users approve. The buyer records a simulated transfer reference. The organiser confirms it. Do not send real money during testing.
+4. Refresh the organiser’s order. Lock the cart. Enter 206 as the final bill. Leave UPI unconfigured in this manual demo. Check that shares are 183 and 23. Both users approve. The buyer records a simulated 12-digit transfer reference. The organiser confirms it. Do not send real money during testing.
 5. Claim checkout. Only after actually ordering in a live scenario should the organiser record the merchant reference, ETA and redacted receipt text. Mark arrival. Each buyer supplies their collection code. The organiser confirms their own code too if they bought items. Resolve refunds and disputes before closing.
 6. For the request-first flow, post a request before anyone opens an order. An alert matches the same store spelling, overlapping pickup window and a cutoff no later than the request deadline. The requester still joins and adds their own item. No purchase is authorised by a post.
 7. GPS expiry affects nearby discovery and location-based chat. Use a current on-site code instead of GPS for chat in an anchored circle. Orders and checkout stay available. An expired cutoff stops edits. The organiser can lock, cancel, or extend after everyone votes. Check Orders for earlier activity.
