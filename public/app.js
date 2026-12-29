@@ -217,7 +217,7 @@ function patchThread(batch,mode="poll"){
 async function refresh(quiet=false,signal){
   const ticket=generation,requested=room;
   const [data,batch]=await Promise.all([
-    api("state",page==="Payments"?{payments:true,historyPage}: {},signal), requested ? api("messages",messageQuery(),signal).catch(e=>{
+    api("state",page==="Payments"?{payments:true,historyPage}:page==="Account"?{orderFilter,orderPage}:{},signal), requested ? api("messages",messageQuery(),signal).catch(e=>{
       if([403,404].includes(e.status))return {denied:e.message};
       throw e;
     }):null
@@ -291,7 +291,24 @@ function home() {
      .join("") || empty("No open carts yet. Start one when you’re ready.")
  }</div><div><h2>Item requests</h2>${card(G?.requests?.length ? G.requests.map((r) => `<div class="entry"><b>${esc(r.label)}</b><p>${esc(r.name)} · ${esc(r.store)} · up to ${money(r.max)}</p><small>${esc(r.slot)} · by ${time(r.until)}</small>${actions(btn("Start cart", "newOrder", "plus", "alt", r.store), r.uid === M.id || G.owner ? btn("Remove", "removeRequest", "", "plain", r.id) : "")}</div>`).join("") : "<p>Need just one thing?</p><small>Post a request here and get an alert when a nearby cart opens for your store.</small>")}</div></div>`;
 }
+function reminder(o){
+ const host=o.host===M.id;
+ if(o.status==="Placing" && o.placeBy<=now())return host?"Checkout overdue. Check the store first. Record the purchase or confirm you did not order.":"Checkout overdue. Ask the organiser before paying again.";
+ if(o.status==="Cancelled")return "Cancellation pending. Check refunds and disputes before closing.";
+ if(o.needsSettlement)return "Check the transfer, refund or dispute before continuing.";
+ if(o.status==="Collecting" && o.deadline<=now())return host?(o.ready?"Payment window ended. Review and claim checkout.":"Payment window ended. Update the quote or review unpaid buyers."):"Payment window ended. Check your balance with the organiser.";
+ if(o.status==="Locked")return host?"Prepare a quote or cancel the cart.":"Waiting for the organiser’s quote. Review your items or withdraw.";
+ if(o.status==="Pickup")return host?"Verify collections, then close and settle the order.":"Check your collection code and pickup time.";
+ if(o.status==="Placed" && o.end && o.end<now())return host?"Pickup overdue. Update the ETA or mark the order arrived.":"Pickup overdue. Check with the organiser.";
+ return "";
+}
 function orderCard(o) {
+  if(o.joined && o.status!=="Open"){
+    const hint=reminder(o);
+    return card(row("<h3>"+esc(o.store)+"</h3>",badge(o.excluded?"Excluded":o.status,!!hint))+
+      "<small>"+esc(o.hostName)+" · "+esc(o.slot||"")+"</small>"+
+      (hint?"<p>"+esc(hint)+"</p>":"")+actions(btn(hint?"Review order":"View order","view","arrow-right","",o.id)));
+  }
   if(o.excluded)return card(row("<h3>"+esc(o.store)+" · Excluded</h3>",btn("Review balance","view","arrow-right","",o.id)));
   let c = o.currency || G?.currency || "INR";
   return card(
@@ -491,7 +508,7 @@ async function peerAction(a,v,d){
 
 function orders() {
   return (
-    row("<h1>My orders</h1>", actions(btn("Payments","peerOpen","wallet",""),btn("Refresh", "refresh", "refresh-cw"))) + paymentDashboard(S.orders) +
+    row("<h1>My orders</h1>", actions(btn("Payments","peerOpen","wallet",""),btn("Refresh", "refresh", "refresh-cw"))) + paymentDashboard(S.orders.filter(o=>o.status!=="Closed")) +
     '<div class="grid pad">' +
     (S.orders
       .filter((o) => o.joined && o.status !== "Closed")
@@ -590,7 +607,7 @@ function detail() {
         locked || buy ? a("Prepare quote", "quote", "calculator", "") : "",
         buy && o.ready ? a("Claim checkout", "claim", "shopping-cart", "") : "",
         s === "Placing"
-          ? a("Record purchase", "placed", "receipt", "") + a("Requote", "back")
+          ? a("Record purchase", "placed", "receipt", "") + a("I did not place this order", "back")
           : "",
         s === "Placed" ? a("Mark arrived", "arrive", "package-check", "") : "",
         placed ? a("Change ETA", "reschedule") : "",
@@ -614,7 +631,7 @@ function detail() {
  ${m.collector ? "Collector · " + esc(m.collector) : ""}
  ${actions(h && m.sent ? a("Confirm received", "received", "", "", i) + a("Not found", "rejectPayment", "", "warn", i) : "", h && i !== M.id && m.paid > m.due && !m.refunding ? a("Mark refund sent", "refund", "", "alt", i) : "", h && placed && !m.removed ? (m.pending ? a("Credit received", "creditReceived", "", "alt", i) : a("Missing item", "credit", "", "alt", i)) : "", h && pickup && !m.collected && !m.removed ? a("Check code", "collect", "", "", i) : "", h && i !== M.id && !m.removed && !m.sent && !m.attempt && !m.issue && (locked || buy) && (now()>=(o.deadline||o.until) && (!o.version || m.paid<m.due || (!m.approved && !m.paid))) ? a("Exclude", "exclude", "", "warn", i) : "")}</div>`;
   return (
-    row(a("Orders", "nav", "arrow-left", "plain", "Orders"), badge(s)) +
+    row(a("Orders", "nav", "arrow-left", "plain", "Orders"), badge(s)) + (reminder(o)?card(esc(reminder(o))):"") +
     `<h1>${esc(o.store)}</h1><p>${esc(o.pickup)} · ${esc(o.slot)} · cutoff ${time(o.until)} · ${esc(o.access)}</p><div class="split"><div>` +
     card(
       row(
@@ -739,11 +756,16 @@ function reviewQueue(){
     '<div class="entry"><b>'+esc(c.store)+' · '+esc(c.buyer)+'</b><br><small>Order '+esc(c.oid)+'</small><p>'+esc(c.issue)+'</p>'+
     btn("Review dispute","reviewDispute","","alt",String(i))+'</div>').join("");
 }
+let orderFilter="All",orderPage=0;
 function completedHistory(){
   const history=S.completedOrders||[];
-  return card('<h2>Completed orders</h2><p class="sub">Your private order history · closed orders only</p>'+ 
-    (history.length?history.map(o=>'<details class="entry"><summary><b>'+esc(o.store)+'</b> · '+badge(o.outcome)+'<br><small>'+esc(time(o.closedAt))+' · '+esc(o.role)+'</small></summary><p>Your final share: <b>'+money(o.due,o.currency)+'</b> · Confirmed transfers (net): '+money(o.paid,o.currency)+' · Refunded: '+money(o.refunded,o.currency)+'</p>'+ (o.items.length?o.items.map(l=>row('<span>'+esc(l.label)+' × '+esc(l.qty)+'</span>',money(l.total,o.currency))).join(''):'<small>No retained personal items.</small>')+'</details>').join(''):empty('No completed orders yet.'))+
-    (S.completedMore?'<p class="sub">Showing the latest 100 closed orders.</p>':''));
+  const filter=S.orderFilter||"All",current=S.orderPage||0;
+  const controls=actions(...["All","Completed","Cancelled","Expired","Excluded"].map(k=>btn(k,"historyFilter","",k===filter?"":"alt",k)));
+  return card('<h2>Order history</h2>'+controls+
+    (history.map(o=>'<details class="entry"><summary><b>'+esc(o.store)+'</b> · '+badge(o.outcome)+'<br><small>'+esc(new Date(o.closedAt).toLocaleString())+' · '+esc(o.role)+'</small></summary>'+
+    (o.outcome==="Expired"?"<p>Cutoff passed. No payment due.</p>":'<p>Your final share: <b>'+money(o.due,o.currency)+'</b> · Confirmed transfers (net): '+money(o.paid,o.currency)+' · Refunded: '+money(o.refunded,o.currency)+'</p>')+
+    (o.items.length?o.items.map(l=>row('<span>'+esc(l.label)+' × '+esc(l.qty)+'</span>',money(l.total,o.currency))).join(''):'<small>No retained personal items.</small>')+'</details>').join('')||empty('No orders in this view.'))+
+    actions(current?btn("Newer","orderPage","","alt",current-1):"",S.completedMore?btn("Older","orderPage","","alt",current+1):""));
 }
 function account() {
   return (
@@ -780,7 +802,7 @@ function account() {
           )
           .join(""),
     ) +
-    "</div><div class=\"pad\">" + completedHistory() + "</div>"
+    '</div><div class="pad" id="order-history">' + completedHistory() + "</div>"
   );
 }
 function fields(a, v) {
@@ -887,6 +909,16 @@ function fields(a, v) {
   }
 }
 async function run(a, v = "", d = null) {
+  if(a==="historyFilter" || a==="orderPage"){
+    if(a==="historyFilter"){orderFilter=v;orderPage=0;}else orderPage=Number(v);
+    const user=M.id;
+    const data=await api("state",{orderFilter,orderPage});
+    if(data.me.id!==user)return location.reload();
+    Object.assign(S,{completedOrders:data.completedOrders,completedMore:data.completedMore,orderFilter:data.orderFilter,orderPage:data.orderPage});
+    $("#order-history").innerHTML=completedHistory();
+    return;
+  }
+  if(a==="back" && !confirm("Check your store history first. Return to the cart only if no purchase was made. Expired carts with no payments will be archived."))return;
   if(a.startsWith("peer"))return peerAction(a,v,d);
   if(a==="reviewDispute"){
     const c=S.reviews[Number(v)];
@@ -937,6 +969,7 @@ async function run(a, v = "", d = null) {
   }
   if (a === "refresh") return refresh();
   if (a === "nav" || a === "choose") {
+    if(v==="Account"){orderFilter="All";orderPage=0;}
     if (a === "choose") {
       gid = localStorage.gid = v;
       page = "Home";
@@ -1028,24 +1061,9 @@ async function run(a, v = "", d = null) {
       .filter(
         (o) =>
           o.joined &&
-          ((o.status === "Open" && o.until - now() < 600000) ||
-            (o.status === "Placing" && o.placeBy < now()) ||
-            (o.status === "Collecting" && o.deadline < now())),
+          (reminder(o) || (o.status==="Open" && o.until-now()<600000)),
       )
-      .map((o) =>
-        row(
-          "<b>" +
-            esc(o.store) +
-            " · " +
-            (o.status === "Open"
-              ? o.until < now()
-                ? "Cutoff reached"
-                : "Closing soon"
-              : "Deadline passed") +
-            "</b>",
-          btn("Review", "alertOrder", "", "alt", o.id),
-        ),
-      )
+      .map(o=>row("<b>"+esc(o.store)+" · "+esc(reminder(o)||"Closing soon")+"</b>",btn("Review","alertOrder","","alt",o.id)))
       .join("");
     modal(
       "Notifications",
@@ -1243,7 +1261,7 @@ async function run(a, v = "", d = null) {
   }
   if (a === "send") d.reply = reply;
   if (["join", "leave"].includes(a)) d.gid = v;
-  let r = await api(a, {
+  const payload = {
     ...d,
     who: v,
     line: v,
@@ -1251,7 +1269,13 @@ async function run(a, v = "", d = null) {
     rid: v,
     ref: v,
     case: v,
-  });
+  };
+  let r=await api(a,payload);
+  if(a==="newOrder" && r.duplicate){
+    if(!confirm("There is already an active "+d.store+" cart in this circle. Create another one anyway?"))return;
+    r=await api(a,{...payload,confirmDuplicate:r.duplicate});
+    if(r.duplicate)return toast("The active cart changed. Review orders before continuing.");
+  }
   if(a==="send" && r.message){
     reply="";
     patchThread({messages:[r.message]},"sent");

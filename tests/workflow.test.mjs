@@ -156,6 +156,7 @@ test("three accounts, one out of range, settlement and pickup", async () => {
   await h("close", {}, true);
   await move(m, "refundOk");
   await move(h, "close");
-  assert.equal((await m("state")).orders[0].status, "Closed");
+  assert.equal((await m("state")).orders.length,0);
+  assert.equal((await m("state")).completedOrders[0].outcome,"Completed");
   await global.localDb.close();
 });

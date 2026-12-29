@@ -60,5 +60,7 @@ test("two concurrent UPI requests, targeted inbox, private records, dispute and 
  await h("close",{},400);
  await move(a,"refundOk");
  await move(h,"close");
- assert.equal((await cart(a)).people[a.id].payments.at(-1).kind,"Refund confirmed");
+ assert.equal(await cart(a),undefined);
+ assert.equal((await a("state")).completedOrders[0].outcome,"Cancelled");
+ assert.equal((await a("export")).orders[0].people[a.id].payments.at(-1).kind,"Refund confirmed");
 });

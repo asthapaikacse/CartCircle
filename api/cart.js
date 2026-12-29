@@ -1,3 +1,4 @@
+import {archiveDue,archiveReason,duplicate} from "../lib/lifecycle.mjs";
 import {requestSchema,balances,peer} from "../lib/requests.mjs";
 import {completedSummary} from "../lib/completed.mjs";
 import {sendSupportMail} from "../lib/support-mail.mjs";
@@ -94,6 +95,7 @@ async function main(q, b, user, now) {
   const admin = !!email && env.REVIEWER_EMAIL?.trim().toLowerCase() === email;
   const reviewer = admin || (!!email && env.BACKUP_REVIEWER_EMAIL?.trim().toLowerCase() === email);
   if(a==="peerCreate" || a==="peerUpdate")return peer(q,b,user,now,notify);
+  if(["state","deleteAccount"].includes(a))await archiveDue(q,u,now);
   if (a === "clearLocation") {
     await q("update users set loc=null, expires=null where id=$1", [u]);
     return {};
@@ -308,8 +310,8 @@ async function main(q, b, user, now) {
       circles.push(item);
     }
     let rows = await q(
-      "select d from carts where (g=$1 and d->>'status'='Open') or d->'people' ? $2 order by (d->>'status'='Closed'),updated desc limit 100",
-      [active?.id || "", u],
+      "select d from carts where d->>'status'<>'Closed' and d->'people' ? $2 union all (select d from carts where g=$1 and d->>'status'='Open' and not (d->'people' ? $2) and (d->>'until')::bigint>$3 order by updated desc limit 100)",
+      [active?.id || "", u,now],
     );
     let orders = [];
     for (let { d: o } of rows) {
@@ -325,18 +327,25 @@ async function main(q, b, user, now) {
         if(sent.length)await notify(q,[u],o.store+" · Payment window closes within 5 minutes. Review your balance in Orders.");
       }
       let view = project(o, u);
+      if(view.joined) view.needsSettlement=Object.values(o.people).some(p=>p.issue||p.sent||p.pending||p.refunding||p.attempt||p.paid>p.due);
       if (view.joined && o.until <= now && o.status === "Open")
         view.expired = true;
       orders.push(view);
     }
     // Separate private history so active carts cannot crowd completed orders out.
+    const outcome=b.orderFilter??"All",page=num(b.orderPage??0,100000);
+    ok(["All","Completed","Expired","Excluded","Cancelled"].includes(outcome));
     const completedRows = await q(
-      "select d,updated from carts where d->>'status'='Closed' and d->'people' ? $1 order by updated desc,id desc limit 101", [u]);
-    const completedOrders = completedRows.slice(0,100).map(({d:o,updated}) => completedSummary(o,u,updated)).filter(Boolean);
+      `select d,updated from carts where d->>'status'='Closed' and d->'people' ? $1 and
+       ($2::text='All' or $2=case when d->>'outcome'='Expired' then 'Expired'
+       when d->>'outcome'='Cancelled' or d->'history' @> '[{"a":"cancel"}]'::jsonb or d->'history' @> '[{"state":"Cancelled"}]'::jsonb then 'Cancelled'
+       when d->'people'->$1->>'removed'='true' then 'Excluded' else 'Completed' end)
+       order by updated desc,id desc limit 21 offset $3`, [u,outcome,page*20]);
+    const completedOrders = completedRows.slice(0,20).map(({d:o,updated}) => completedSummary(o,u,updated)).filter(Boolean);
     return {
       ...(b.payments===true?{payments:await balances(q,u,b.historyPage)}:{}),
       completedOrders,
-      completedMore: completedRows.length > 100,
+      orderFilter:outcome,orderPage:page,completedMore: completedRows.length > 20,
       me: {
         id: u,
         email,
@@ -406,6 +415,7 @@ async function main(q, b, user, now) {
     return write();
   }
   if (a === "leave") {
+    await archiveDue(q,u,now);
     ok(member, "Membership required");
     ok(!(await q("select 1 from carts where g=$1 and d->'people' ? $2 and d->>'status'!='Closed' limit 1",[g.id,u])).length,"Finish or withdraw from active orders before leaving");
     if (owner) {
@@ -511,6 +521,8 @@ async function main(q, b, user, now) {
       rev: 0,
       history: [],
     };
+    const existing=await duplicate(q,g.id,o.store,now);
+    if(existing && existing!==b.confirmDuplicate)return {duplicate:existing};
     await q("insert into carts values($1,$2,$3,$4)", [o.id, g.id, o, now]);
     for (let r of g.requests.filter(
       (r) =>
@@ -533,7 +545,7 @@ async function main(q, b, user, now) {
     return { oid: o.id };
   }
   let o = b.oid
-    ? (await q("select d from carts where g=$1 and id=$2", [g.id, b.oid]))[0]?.d
+    ? (await q("select d from carts where g=$1 and id=$2"+(a==="messages"?"":" for update"), [g.id, b.oid]))[0]?.d
     : null;
   if (b.oid) ok(o, "Order unavailable");
   if (a === "messages" || a === "send") {
@@ -572,6 +584,7 @@ async function main(q, b, user, now) {
     return {message:messageRow(message)};
   }
   ok(o);
+  ok(o.status!=="Closed" && !(archiveReason(o,now)==="Expired"),"Order closed or expired. Check Account for history.",409);
   if(a==="reviewDispute"){
     ok(reviewer && !o.people[u] && o.host!==u,"An independent reviewer is required.",403);
     ok(o.rev===b.rev,"The order changed. Review the latest case.",409);
