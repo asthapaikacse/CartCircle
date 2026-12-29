@@ -3,8 +3,26 @@ function gateAnswer(input,ctx={}){
  const q=input.toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
  const reply=(text,section)=>({text,section:ctx.signed?section:undefined});
  if(/\b(delete|erase|remove|close) (my )?(account|profile)\b/.test(q))return reply("In Account, select Delete account. Resolve payments, close or withdraw from orders and leave your circles first. If you’re stuck, use New report.","Account");
+ if(/\b(resolve|finish|close|settle|complete|clear)\b/.test(q)){
+  const o=ctx.order;
+  if(!o)return reply("Go to Orders → View order, then tap the robot and choose Resolve order. For a personal dispute, select Resolve my issue only after the problem is fixed.","Orders");
+  const me=o.people?.[ctx.uid];
+  if(me?.issue)return reply("Once your issue is fixed, select Resolve my issue in the order. If it remains unresolved, use Contact reviewer. Resolving an issue does not confirm payment or close the order.");
+  const host=o.host===ctx.uid;
+  const steps={
+   Open:"Choose Lock cart when items are ready. If the order is no longer needed, choose Cancel order.",
+   Locked:"Choose Prepare quote and enter the final store bill, or Cancel order if you are not buying.",
+   Collecting:o.ready?"Choose Claim checkout and place the order once at the store.":"Check each member’s approval and balance. Confirm received only after checking your bank. Resolve disputes or refunds before Claim checkout. You can cancel before checkout once pending transfers are reconciled.",
+   Placing:"Check the store’s order history first. If purchased, use Record purchase. Only if no purchase was made, choose I did not place this order to return to Locked.",
+   Placed:"Wait for delivery, then select Mark arrived.",
+   Pickup:"Use Check code when each member collects their items, including yourself if you ordered. Settle any outstanding refunds, credits or disputes, then select Close & settle.",
+   Cancelled:"Return outstanding refunds and select Mark refund sent. Buyers must confirm receipt. Resolve disputes and refresh to archive, or use Close & settle when available."
+  };
+  const buyer=me?.refunding?"Check your bank before choosing Confirm refund received.":o.status==="Pickup"?"Show the organiser your collection code at pickup. The organiser closes the order.":o.status==="Collecting"?"Review your share and approval. If a transfer is pending, check your bank before trying again. Only the organiser can close the order.":"Only the organiser can close or cancel the order. Contact them in order chat or use Contact reviewer for an unresolved issue.";
+  return reply(o.status+" · "+(host?steps[o.status]||"Check Account → Order history.":buyer));
+ }
  if(/\b(otp|pin|password|sign in|login|log in|gmail|google|verification code)\b/.test(q))return reply("Use a verified Gmail account and accept the terms and privacy notice. If email codes are enabled, you can also sign in with a code. Never share a PIN, password or code here.");
- if(/\b(theme|dark|white|black|light|night)\b/.test(q))return reply("Tap Dark or Light at the top. Your choice is saved on this device.");
+ if(/\b(theme|dark|white|black|light|night)\b/.test(q))return reply("Tap the sun for Light mode or the moon for Dark mode beside the bell. On the sign-in page, look at the top right. Your choice is saved on this device.");
  if(/\b(refund|refunds|dispute|debited|not found|paid twice|failed|pending|fraud|money deducted|stuck payment)\b/.test(q))return reply("If money was debited or is pending, check your bank before trying again. In the order, report a successful transfer or open a dispute. For a refund, confirm receipt only after the credit appears. For member requests, check Orders → Payments.","Orders");
  if(/\b(qr|upi|scan|pay|payment|payments|owe|owed|paisa|paise)\b/.test(q))return reply("For a shared order, the organiser saves a UPI ID in Account → Receive money, then enters only the final bill. Choose Approve & show QR to see your own amount. Verify the recipient before paying. For a separate request, open Orders → Payments.","Orders");
  if(/\b(cost|fees|fee|share|discount|split|bill|price|amount)\b/.test(q))return reply("Enter the final bill once. Net savings are split by item value and net extras equally among shoppers with items. The QR also deducts confirmed payments. Review the quote before approving.","Orders");
@@ -60,7 +78,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     message("Leave out codes, contact details and payment references. Ask in general terms.");return;
    }
    message(value,true);
-   const answer=gateAnswer(value,{signed:!!user,count:S?.orders.filter(o=>o.joined&&o.status!=="Closed").length||0,order:O?.joined&&!O.excluded?O:null,pickup:G?.member?G.pickup:null});
+   const answer=gateAnswer(value,{signed:!!user,uid:user,count:S?.orders.filter(o=>o.joined&&o.status!=="Closed").length||0,order:O?.joined&&!O.excluded?O:null,pickup:G?.member?G.pickup:null});
    const node=message(answer.text);
    if(answer.section){
     const go=document.createElement("button");
@@ -71,7 +89,7 @@ document.addEventListener("DOMContentLoaded",()=>{
    log.scrollTop=log.scrollHeight;
   }
   message("What would you like help with? Please leave out private details and payment codes.");
-  for(const label of user?["My orders","Pickup","QR payments","Refunds","History","Support"]:["Sign in","Join a circle","Start an order","Location","Support"]){
+  for(const label of user?["Resolve order","My orders","Pickup","QR payments","Refunds","History","Support"]:["Sign in","Join a circle","Start an order","Location","Support"]){
    const b=document.createElement("button");b.className="alt";b.textContent=label;b.onclick=()=>ask(label);panel.querySelector(".help-topics").append(b);
   }
   panel.querySelector("form").onsubmit=e=>{e.preventDefault();e.stopPropagation();ask(box.value)};

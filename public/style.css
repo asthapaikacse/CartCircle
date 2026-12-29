@@ -491,8 +491,7 @@ a {
 
 /* Colour schemes and local help */
 body {background:#fff}
-.gb-tools{width:min(1100px,93%);margin:0 auto;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px 0}
-.gb-tools button,.help-topics button{padding:9px 13px;border-radius:24px}
+.help-topics button{padding:9px 13px;border-radius:24px}
 .login{margin-top:2vh}
 #gate-help[open]{display:flex;flex-direction:column;gap:12px;max-height:90dvh;padding:20px}
 #gate-help .row{flex-wrap:nowrap}
@@ -523,4 +522,31 @@ html[data-theme=dark]{color-scheme:dark;background:#000}
 [data-theme=dark] .error{color:#ffb8a3}
 [data-theme=dark] :focus-visible{outline:2px solid #c0ef91;outline-offset:2px}
 [data-theme=dark] .payqr{background:white}
-@media(max-width:480px){.gb-tools{justify-content:space-between}.gb-tools button{font-size:13px}#gate-help[open]{padding:14px;gap:8px}}
+@media(max-width:480px){#gate-help[open]{padding:14px;gap:8px}}
+
+#switch-theme,header [data-a="alerts"]{height:42px;min-width:42px;border-radius:50%;padding:8px}
+#switch-theme svg,header [data-a="alerts"] svg{width:21px;height:21px}
+#switch-theme:hover,header [data-a="alerts"]:hover{background:rgba(114,161,139,.16)}
+[data-theme=light] #switch-theme .sun,[data-theme=dark] #switch-theme .moon{display:none}
+body>#switch-theme{display:flex;margin:6px max(3.5vw,calc((100vw - 1100px)/2)) 0 auto}
+#ask-gate{position:fixed;z-index:6;right:max(20px,env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom));width:56px;height:56px;padding:0;border-radius:50%;background:#126349;color:white;box-shadow:0 4px 16px #05291e40;border:1px solid #ffffff45}
+#ask-gate svg{width:34px;height:34px}
+#ask-gate:hover{transform:translateY(-2px);background:#0b533e}
+#ask-gate:focus-visible,#switch-theme:focus-visible{outline:3px solid #68af88;outline-offset:3px}
+header .actions{gap:4px;flex-wrap:nowrap}
+@media(max-width:540px),(min-width:781px) and (max-width:1120px){
+ header [data-a="location"]{font-size:0;gap:0;padding:10px;min-width:40px;min-height:40px;border-radius:50%}
+}
+@media(min-width:781px) and (max-width:990px){
+ header nav{order:3;width:100%;justify-content:center}
+ header .bar{padding:8px 0}
+}
+@media(max-width:780px){
+ #ask-gate{width:50px;height:50px;right:14px;bottom:calc(14px + env(safe-area-inset-bottom))}
+ #root:has(header)~#ask-gate{bottom:calc(80px + env(safe-area-inset-bottom))}
+ .legal-links{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
+}
+@media(max-width:360px){
+ header .brand{font-size:17px;gap:4px}
+ header .brand svg{width:28px;height:28px}
+}
