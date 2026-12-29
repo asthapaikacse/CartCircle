@@ -21,3 +21,9 @@ test("reviewer sees personal tickets and replies separately",()=>{
  assert.match(html,/data-v="other"/);
  assert.doesNotMatch(html,/data-v="mine"/);
 });
+test("reviewer sees escaped names instead of references, including answered reports",()=>{
+ const html=run('M={id:"a"};S={admin:true,cases:[{uid:"b",id:"ticket",ref:"private-reference",sender_name:"Maya <test>",body:"Hi",answer:"Hello",stamp:1},{uid:"c",id:"other",ref:"Technical bug report",sender_name:null,body:"Help",stamp:2}]};supportPanel()');
+ assert.match(html,/Maya .*test.*Answered/s);
+ assert.match(html,/Name unavailable.*Technical bug report/s);
+ assert.doesNotMatch(html,/private-reference|<test>/);
+});

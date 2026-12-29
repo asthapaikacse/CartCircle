@@ -940,8 +940,10 @@ function supportPanel(){
  const inbox=S.admin?S.cases.filter(c=>c.uid!==M.id):[];
  function ticket(c){
    const own=c.uid===M.id;
-   return '<article class="ticket">'+row("<b>"+esc(c.ref)+"</b>",badge(c.answer?"Answered":"Awaiting review",!c.answer))+
-   '<small>'+esc(time(c.stamp))+'</small><p>'+esc(c.body)+'</p>'+
+   const category=["General query or doubt","Technical bug report"].includes(c.ref)?c.ref:"Support request";
+   const title=own?category:(c.sender_name||"Name unavailable");
+   return '<article class="ticket">'+row("<b>"+esc(title)+"</b>",badge(c.answer?"Answered":"Awaiting review",!c.answer))+
+   '<small>'+(own?"":category+" · ")+esc(time(c.stamp))+'</small><p>'+esc(c.body)+'</p>'+
    (c.answer?'<div class="answer"><b>Response</b><p>'+esc(c.answer)+'</p></div>':"")+
    (!own&&!c.answer?actions(btn("Respond","answer","reply","alt",c.id)):own&&c.answer?actions(btn("Appeal","report","","alt",c.id)):"")+'</article>';
  }

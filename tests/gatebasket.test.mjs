@@ -103,10 +103,14 @@ test('independent review, exclusion deadline, durable history, chat location and
  assert(!updated.reviews);
  const own=await review("report",{ref:"General",body:"Test message"});
  const other=await buyer("report",{ref:"General",body:"Please help"});
+ const findReport=async()=> (await review("state")).cases.find(c=>c.id===other.ticketId);
+ assert.equal((await findReport()).sender_name,"buyer");
+ assert.ok(!(await host("state")).cases.some(c=>c.id===other.ticketId));
  await review("answer",{case:own.ticketId,answer:"My own reply"},409);
  await buyer("answer",{case:other.ticketId,answer:"Wrong role"},403);
  await review("answer",{case:other.ticketId,answer:"Resolved"});
  await review("answer",{case:other.ticketId,answer:"Overwrite"},409);
+ assert.equal((await findReport()).sender_name,"buyer");
  assert.ok((await buyer("state")).cases.some(c=>c.answer==="Resolved"));
  assert.ok((await buyer("state")).alerts.some(x=>x.body.includes("Support replied")));
 });

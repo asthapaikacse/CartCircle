@@ -393,8 +393,13 @@ async function main(q, b, user, now) {
          and c.d->>'host'<>$1 and coalesce(m.value->>'issue','')<>''
          order by c.updated,c.id,m.key limit 100`,[u]) : [],
       cases: b.light ? [] : await q(
-        `(select * from cases where uid=$1 order by stamp desc limit 50)
-         union all (select * from cases where uid<>$1 and $2::boolean order by (answer is null) desc, stamp desc limit 50)`,
+        `select t.*, nullif(trim(sender.name),'') as sender_name
+         from (
+           (select * from cases where uid=$1 order by stamp desc limit 50)
+           union all
+           (select * from cases where uid<>$1 and $2::boolean order by (answer is null) desc, stamp desc limit 50)
+         ) t left join users sender on sender.id=t.uid
+         order by (t.uid=$1) desc, (t.uid<>$1 and t.answer is null) desc, t.stamp desc`,
         [u, admin],
       ),
     };
