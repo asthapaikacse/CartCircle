@@ -743,3 +743,7 @@ main .row>*,.card,.welcome h2,.tracker,.actions,dialog{overflow-wrap:anywhere}
  #gate-help h2{font-size:18px}
  #gate-help form input{padding-inline:9px}
 }
+
+.basket-offer {padding:16px;margin:12px 0;border:1px solid #47a784;border-radius:16px;background:rgba(52,178,126,.09);overflow-wrap:anywhere}
+.basket-offer small {display:block;margin:7px 0}
+.request-row .actions,.basket-offer .actions {flex-wrap:wrap;gap:8px}

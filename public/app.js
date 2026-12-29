@@ -386,21 +386,38 @@ function home() {
    S.orders
      .filter(
        (o) =>
-         o.status === "Open" && (o.gid === gid || !o.joined) && o.until > now(),
+         o.status === "Open" && o.gid === gid && o.until > now(),
      )
      .map(orderCard)
-     .join("") || empty("No open baskets here yet. Start one or switch circles.")
- }</div><div><h2>Item requests</h2>${card(G?.requests?.length ? '<p class="audience">'+ic("users")+' Only members of '+esc(G.name)+' can see these requests.</p>'+G.requests.map(requestRow).join("") : "<h3>Need just one thing?</h3><p class='sub'>Choose a shortcut. We’ll let you know when a matching basket opens.</p>"+(active?templates.map(x=>btn(x,"quickRequest","","alt",x)).join(" "):btn("Find a circle","nav","users","alt","Circles")))}</div></div>`;
+     .join("") || empty("No open baskets here. Locked and placed orders are in Orders for participants.")
+ }</div><div id="circle-requests"><h2>Item requests</h2>${card(G?.requests?.length ? '<p class="audience">'+ic("users")+' Only members of '+esc(G.name)+' can see these requests.</p>'+G.requests.map(r=>requestRow(r)).join("") : "<h3>Need just one thing?</h3><p class='sub'>Choose a shortcut. We’ll let you know when a matching basket opens.</p>"+(active?templates.map(x=>btn(x,"quickRequest","","alt",x)).join(" "):btn("Find a circle","nav","users","alt","Circles")))}</div></div>`;
 }
-function requestRow(r){
- const own=r.uid===M.id;
- const match=S.orders.find(o=>o.gid===G.id&&o.status==="Open"&&o.until>now()&&o.until<=r.until&&o.store.toLowerCase()===r.store.toLowerCase()&&(!r.start||!o.start||(r.start<o.end&&r.end>o.start)));
- const start=match?btn(match.joined?"View basket":"Review & join",match.joined?"view":"joinReview","arrow-right","",match.id):btn(own?"Start your own basket":"Start matching cart","fromRequest","plus","alt",r.id);
+function matchesRequest(r,o){
+ return o.gid===G.id && o.status==="Open" && o.until>now() && !o.excluded &&
+   o.store.toLowerCase()===r.store.toLowerCase() && (!r.start||!o.start||(r.start<o.end&&r.end>o.start));
+}
+function requestRow(r,only=null){
+ const own=r.uid===M.id, matches=S.orders.filter(o=>(!only||o.id===only)&&matchesRequest(r,o));
+ const offers=r.offers||[];
+ const mine=matches.filter(o=>o.host===M.id && (o.people?.[r.uid]||o.count<o.limit) && o.items<100);
+ const match=matches[0];
+ const proposals=matches.map(o=>{
+   const x=offers.find(x=>x.oid===o.id);
+   if(!x)return "";
+   return '<div class="basket-offer"><b>'+esc(own?o.hostName+" offered to add this":"Offer sent to "+r.name)+' · '+money(x.total)+'</b>'+
+    '<small>'+esc(slotLabel(o))+' · Respond by '+esc(when(Math.min(o.until,r.until)))+'</small>'+
+    (x.note?'<p>'+esc(x.note)+'</p>':"")+
+    (own?'<p>Accept to add this request as one line in the basket. You’ll review the final bill separately.</p>'+
+     actions(btn(o.joined?"Accept & add item":"Accept & join","acceptItem","check","",x.id),btn("Decline","declineItem","","alt",x.id)):"<small>Waiting for their reply</small>")+'</div>';
+ }).join("");
+ const controls=!own && mine.length ? mine.filter(o=>!offers.some(x=>x.oid===o.id)).map(o=>
+   btn("Offer to add"+(mine.length>1?" · "+when(o.until):""),"offerItem","plus","",r.id+"|"+o.id)).join("") :
+   own && proposals?"":match?btn(match.joined?"View basket":"Review & join",match.joined?"view":"joinReview","arrow-right","",match.id):"";
  return '<div class="entry request-row">'+row("<b>"+esc(r.label)+"</b>",badge(own?"Your request":"Requested"))+
  '<p>'+esc(own?"You":r.name)+' · '+esc(r.store)+' · up to '+money(r.max)+'</p>'+
- '<small>Pickup · '+esc(slotLabel(r))+'</small><small>Request expires · '+esc(when(r.until))+'</small>'+
- '<p class="sub">'+(match?(own?"A matching basket is open. Check that you’ve joined and added your item.":"A matching basket is open. The requester adds their own item."):own?"We’ll notify you when another member opens a matching basket. You still need to join and add your item.":"The requester must join the basket and add their item.")+'</p>'+
- actions(start,own||G.owner?btn("Remove","removeRequest","","plain",r.id):"")+'</div>';
+ '<small>Pickup · '+esc(slotLabel(r))+'</small><small>Request expires · '+esc(when(r.until))+'</small>'+proposals+
+ (!proposals?'<p class="sub">'+(own?"You can join and add it yourself, or accept an organiser’s offer here.":mine.length?"Send an estimate and a private message. The item is added when they accept.":"Start a matching basket to offer this item.")+'</p>':"")+
+ actions(controls,!mine.length&&(!own||!match)?btn(own?"Start your own basket":"Start matching cart","fromRequest","plus","alt",r.id):"",own||G.owner?btn("Remove","removeRequest","","plain",r.id):"")+'</div>';
 }
 function reminder(o){
  const host=o.host===M.id;
@@ -669,7 +686,7 @@ function circles() {
             `<p>${esc(g.area)} · ${g.count} members · ${g.anchored ? "Chat needs check-in · " : ""}${g.band ? "GPS estimate within " + g.band + " m" : "Distance unverified"}</p><p>${esc(g.access)}</p><small>${esc(g.rules)} · ${esc(g.tz)} · ${g.currency}</small>` +
             actions(
               g.member
-                ? btn("Open", "choose", "arrow-right", "", g.id)+btn(M.favourites?.includes(g.id)?"Unpin":"Pin","favourite","star","alt",g.id)
+                ? btn("Open baskets", "choose", "arrow-right", "", g.id)+btn(M.favourites?.includes(g.id)?"Unpin":"Pin","favourite","star","alt",g.id)
                 : g.pending
                   ? badge("Pending")
                   : btn("Join circle", "join", "plus", "", g.id),
@@ -717,6 +734,11 @@ function manage(g) {
         .map(([i, n]) => row(esc(n), btn("Restore", "restore", "", "alt", i)))
         .join(""),
   );
+}
+function basketRequests(o){
+ if(o.host!==M.id || o.status!=="Open" || o.until<=now() || G?.id!==o.gid || o.items>=100)return "";
+ const rows=G.requests?.filter(r=>r.uid!==M.id && matchesRequest(r,o) && (o.people[r.uid]||o.count<o.limit))||[];
+ return rows.length?card("<h2>Matching requests</h2>"+rows.map(r=>requestRow(r,o.id)).join("")):"";
 }
 function detail() {
   let o = O,
@@ -773,7 +795,7 @@ function detail() {
  ${actions(h && m.sent ? a("Confirm received", "received", "", "", i) + a("Not found", "rejectPayment", "", "warn", i) : "", h && i !== M.id && m.paid > m.due && !m.refunding ? a("Mark refund sent", "refund", "", "alt", i) : "", h && placed && !m.removed && (m.due||m.pending) ? (m.pending ? a("Credit received", "creditReceived", "", "alt", i) : a("Record store credit", "credit", "", "alt", i)) : "", h && pickup && !m.collected && !m.removed ? a("Check code", "collect", "", "", i) : "", h && i !== M.id && !m.removed && !m.sent && !m.attempt && !m.issue && (locked || buy) && (now()>=(o.deadline||o.until) && (!o.version || m.paid<m.due || (!m.approved && !m.paid))) ? a("Exclude", "exclude", "", "warn", i) : "")}</div>`;
   return (
     row(a("Orders", "nav", "arrow-left", "plain", "Orders")) + (reminder(o)?'<div class="order-hint">'+ic("info")+" "+esc(reminder(o))+"</div>":"") +
-    tracker(o,p,h)+'<div class="split"><div id="basket-items">'+
+    tracker(o,p,h)+basketRequests(o)+'<div class="split"><div id="basket-items">'+
     card(
       row(
         "<h2>Shared cart</h2>",
@@ -974,7 +996,7 @@ function fields(a, v, request=null) {
       );
     case "request":
       return (
-        '<p class="audience">Members of '+esc(G.name)+' will see your name, item, store, budget and times. Posting a request does not place an order.</p>'+shortcuts()+field("label", "Item, pack size and quantity") +
+        '<p class="audience">Members of '+esc(G.name)+' will see your name, item, store, budget and times. Posting a request does not place an order.</p>'+shortcuts()+field("label", "Item, pack size and quantity","","text",true,'maxlength="120"') +
         store +
         cash("max", "Maximum total") +
         until +
@@ -1041,11 +1063,38 @@ function fields(a, v, request=null) {
   }
 }
 async function run(a, v = "", d = null) {
+  if(a==="offerItem"){
+    const [rid,cartId]=v.split("|"),r=G.requests.find(x=>x.id===rid),o=S.orders.find(x=>x.id===cartId);
+    if(!r||!o)return toast("Refresh the request board.");
+    if(!d)return modal("Offer to add "+r.label,form(a,
+      "<p>"+esc(o.store)+" · "+esc(slotLabel(o))+"</p><p>"+esc(r.name)+" · Budget "+money(r.max)+"</p>"+
+      cash("total","Estimated total for this request")+field("note","Private message (optional)","","text",false,'maxlength="160" placeholder="I can bring this to the gate."')+
+      "<small>They’ll receive a notification and can accept or decline.</small>","Send offer",v));
+    const total=Math.round(Number(d.total)*unit());
+    if(total<1 || total>r.max)return toast("Enter a positive amount within their budget.");
+    await api(a,{rid,oid:cartId,total,note:d.note});
+    dlg.close();await refresh();return toast("Offer sent to "+r.name+".");
+  }
+  if(["acceptItem","declineItem"].includes(a)){
+    const r=G.requests.find(r=>r.offers?.some(x=>x.id===v));
+    const offer=r?.offers.find(x=>x.id===v);
+    if(!offer)return toast("Refresh to review the latest offer.");
+    const result=await api(a,{rid:r.id,offerId:v,oid:offer.oid});
+    if(result.oid){oid=result.oid;page="Orders";}
+    await refresh();return toast(result.oid?"Item added. Organiser notified.":"Offer declined. Your request is still open.");
+  }
+  if(a==="existingBasket"){
+    dlg.close();gid=localStorage.gid=v.split("|")[0];oid=room="";page="Home";
+    await refresh();
+    const o=S.orders.find(o=>o.id===v.split("|")[1]);
+    if(!o || o.status!=="Open")return toast("Basket no longer open.");
+    return run(o.joined?"view":"joinReview",o.id);
+  }
   if(a==="fromRequest"){
     const r=G?.requests?.find(x=>x.id===v);
     if(!r||r.until<=now())return toast("This request has expired. Refresh the board.");
     if(r.until<now()+60000)return toast("Less than a minute remains. Ask the requester to extend their window.");
-    return modal("Start a matching cart",form("newOrder",'<p>'+esc(r.label)+' · '+esc(r.name)+'</p><small>Keep the same store, a cutoff by '+esc(when(r.until))+' and an overlapping pickup window. The requester joins separately.</small>'+fields("newOrder",r.store,r),"Create basket"));
+    return modal("Start a matching cart",form("newOrder",'<p>'+esc(r.label)+' · '+esc(r.name)+'</p><small>Keep the store and pickup window. After creating the basket, go to Home → Item requests → Offer to add. They can accept to join and add the item.</small>'+fields("newOrder",r.store,r),"Create basket"));
   }
   if(a==="quickRequest"){
     await run("request");
@@ -1156,6 +1205,13 @@ async function run(a, v = "", d = null) {
         page="Home";return run("location");
       } else room = gid;
     }
+    if(a==="choose" || page==="Home"){
+      if(a==="choose")root.innerHTML='<main class="loading" aria-busy="true">Opening baskets…</main>';
+      resetThread();
+      try{await refresh()}catch(error){if(S){page="Circles";applySelection();render()}throw error}
+      window.scrollTo(0,0);
+      return;
+    }
     if(page==="Account"||page==="Payments"){
       resetThread();root.innerHTML='<main class="loading" aria-busy="true">Loading '+page+'…<div></div><div></div></main>';
       try{await refresh();window.scrollTo(0,0)}catch(e){if(M){page="Home";render()}throw e}return;
@@ -1170,7 +1226,7 @@ async function run(a, v = "", d = null) {
   if (a === "view") {
     oid = v;
     O = S.orders.find((o) => o.id === oid);
-    gid = O.gid;
+    gid = localStorage.gid = O.gid;
     page = "Orders";
     return showView();
   }
@@ -1219,6 +1275,12 @@ async function run(a, v = "", d = null) {
     G = S.circles.find((g) => g.id === v);
     return manage(G);
   }
+  if(a==="reviewOffers"){
+    dlg.close();
+    await run("choose",v);
+    $("#circle-requests")?.scrollIntoView({block:"start"});
+    return;
+  }
   if (a === "alerts") {
     if(S.alerts.some(x=>!x.seen))api("read").then(()=>{
       S?.alerts.forEach(x=>x.seen=true);
@@ -1235,6 +1297,7 @@ async function run(a, v = "", d = null) {
       .join("");
     modal(
       "Notifications",
+      S.circles.filter(g=>g.requests?.some(r=>r.uid===M.id && r.offers?.length)).map(g=>row("<b>"+esc(g.name)+" · Item offers</b>",btn("Review offers","reviewOffers","arrow-right","",g.id))).join("")+
       deadlines +
         (S.alerts
           .map(
@@ -1439,9 +1502,12 @@ async function run(a, v = "", d = null) {
   };
   let r=await api(a,payload);
   if(a==="newOrder" && r.duplicate){
-    if(!confirm("There is already an active "+d.store+" cart in this circle. Create another one anyway?"))return;
-    r=await api(a,{...payload,confirmDuplicate:r.duplicate});
-    if(r.duplicate)return toast("The active cart changed. Review orders before continuing.");
+    const o=r.basket, formNode=dlg.querySelector("form");
+    formNode.querySelector(".existing")?.remove();
+    formNode.insertAdjacentHTML("afterbegin",'<div class="existing basket-offer"><b>'+esc(o.store)+' basket already open</b><p>'+esc(o.hostName)+' · '+esc(slotLabel(o))+'</p>'+
+      actions(btn(o.joined?"View basket":"Review & join","existingBasket","arrow-right","",o.gid+"|"+o.id),
+      '<button type="button" class="alt" data-duplicate="'+esc(o.id)+'">Create another anyway</button>')+'</div>');
+    dlg.scrollTop=0;icons();return;
   }
   if(a==="send" && r.message){
     reply="";
@@ -1526,6 +1592,12 @@ async function act(a,v,d,button){
   }
 }
 document.onclick=e=>{
+ const duplicate=e.target.closest("[data-duplicate]");
+ if(duplicate){
+   const form=duplicate.form;
+   if(form.reportValidity())act("newOrder","",{...Object.fromEntries(new FormData(form)),confirmDuplicate:duplicate.dataset.duplicate},duplicate);
+   return;
+ }
  const preset=e.target.closest("[data-after]");
  if(preset){
    const form=preset.closest("form"),d=new Date(now()+Number(preset.dataset.after)*minutes);
@@ -1555,7 +1627,9 @@ document.onsubmit=e=>{
      return;
    }
  }
- act(t.dataset.action,t.dataset.v,Object.fromEntries(new FormData(t)),e.submitter||t.querySelector("button"));
+ const data=Object.fromEntries(new FormData(t));
+
+ act(t.dataset.action,t.dataset.v,data,e.submitter||t.querySelector("button"));
 };
 if(typeof setInterval==="function")setInterval(()=>{
  if(!document.hidden)for(const node of document.querySelectorAll("[data-count]"))node.textContent=countdown(Number(node.dataset.count));

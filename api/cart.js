@@ -1,5 +1,5 @@
 import {paymentSetup,payoutAction,paymentText,audit,reserve,quoteInput} from "../lib/payments.mjs";
-import {archiveDue,archiveReason,duplicate} from "../lib/lifecycle.mjs";
+import {archiveDue,archiveReason,duplicate,available} from "../lib/lifecycle.mjs";
 import {requestSchema,balances,peer} from "../lib/requests.mjs";
 import {completedSummary} from "../lib/completed.mjs";
 import {sendSupportMail} from "../lib/support-mail.mjs";
@@ -308,8 +308,9 @@ async function main(q, b, user, now) {
       if(member){
         if(!b.light || owner || b.payments===true)item.members=g.members;
         item.pickup=g.pickup;
-        item.requests=g.requests.filter(r=>r.until>now && g.members[r.uid] && !f.block?.includes(r.uid));
-        if(g.id===b.gid) active=g;
+        item.requests=g.requests.filter(r=>r.until>now && g.members[r.uid] && !f.block?.includes(r.uid))
+          .map(({offers=[],...r})=>({...r,offers:offers.filter(x=>x.until>now && (r.uid===u||x.host===u) && !f.block?.includes(x.host) && g.members[x.host])}));
+        if(!active || g.id===b.gid) active=g;
       }
       circles.push(item);
     }
@@ -331,8 +332,7 @@ async function main(q, b, user, now) {
     let orders = [];
     for (let { d: o } of rows) {
       if (!o.people[u]) {
-        if (o.until <= now || f.block?.includes(o.host) || !active) continue;
-        if(!keys(o.people).every(i=>active.members[i]))continue;
+        if(!active || !available(o,u,active,f.block,now))continue;
       }
       const buyer=o.people[u];
       if(o.status==="Collecting" && o.host!==u && buyer && !buyer.removed && !buyer.sent && !buyer.issue && !buyer.attempt &&
@@ -504,9 +504,9 @@ async function main(q, b, user, now) {
         uid: u,
         id: id(),
         name,
-        label: str(b.label, 160),
+        label: str(b.label, 120),
         store: str(b.store),
-        max: num(b.max),
+        max: num(b.max,100000000,1),
         until: num(b.until, now + 86400000, now),
         slot: str(b.slot),
         ...windowFields(),
@@ -555,15 +555,15 @@ async function main(q, b, user, now) {
       o.lines=prev.lines.filter(l=>l.uid===u).map(l=>({uid:u,id:id(),label:l.label,qty:l.qty,total:l.total,max:Math.max(l.max||0,l.total),sub:"None",link:""}));
       ok(o.lines.length,"No saved items to repeat.");
     }
-    const existing=await duplicate(q,g.id,o.store,now);
-    if(existing && existing!==b.confirmDuplicate)return {duplicate:existing};
+    const existing=await duplicate(q,g,o.store,now,u,f.block);
+    if(existing && existing.id!==b.confirmDuplicate)return {duplicate:existing.id,basket:project(existing,u)};
     await audit(q,o.id,u,"newOrder",now,{to:o.status});
     await q("insert into carts values($1,$2,$3,$4)", [o.id, g.id, o, now]);
     for (let r of g.requests.filter(
       (r) =>
         r.alert &&
         r.uid !== u &&
-        r.until >= o.until &&
+        r.until > now &&
         (!r.start || !o.start || (r.start < o.end && r.end > o.start)) &&
         r.store.toLowerCase() === o.store.toLowerCase(),
     )) {
@@ -583,6 +583,52 @@ async function main(q, b, user, now) {
     ? (await q("select d from carts where g=$1 and id=$2"+(a==="messages"?"":" for update"), [g.id, b.oid]))[0]?.d
     : null;
   if (b.oid) ok(o, "Order unavailable");
+  if(["offerItem","acceptItem","declineItem"].includes(a)){
+    localOnly();
+    const r=g.requests.find(x=>x.id===b.rid);
+    ok(o && r && r.until>now && g.members[r.uid],"This request is no longer available.",409);
+    const host=o.host;
+    ok(host!==r.uid && g.members[host] && !f.block?.includes(r.uid) && !f.block?.includes(host),"Request unavailable",403);
+    const offers=r.offers??=[];
+    const offer=offers.find(x=>x.oid===o.id);
+    if(a==="offerItem"){
+      ok(host===u,"Organiser only",403);
+      ok(!offer && offers.length<20,"Offer already sent or request full.",409);
+      const [buyer]=await q("select profile->'block' as blocked from users where id=$1",[r.uid]);
+      ok(buyer && !buyer.blocked?.includes(host),"Request unavailable",403);
+    }else{
+      ok(u===r.uid && offer && offer.until>now && offer.id===b.offerId,"Only the requester can answer a current offer.",403);
+      if(a==="declineItem"){
+        r.offers=offers.filter(x=>x!==offer);
+        await notify(q,[host],name+" declined your offer for "+r.label+" in "+g.name+".");
+        return write();
+      }
+    }
+    ok(available(o,r.uid,g,[],now) && o.store.toLowerCase()===r.store.toLowerCase() &&
+       (!r.start||!o.start||(r.start<o.end && r.end>o.start)),
+       "The basket is full, closed or outside the pickup window.",409);
+    if(a==="offerItem"){
+      const total=num(b.total,r.max,1), note=str(b.note,160,false);
+      offers.push({id:id(),oid:o.id,host,total,note,until:o.until});
+      await notify(q,[r.uid],name+" offered to add "+r.label+" to "+o.store+". Open "+g.name+" → Item requests to accept or decline."+(note?" Message from "+name+" · "+note:""));
+      return write();
+    }
+    if(!o.people[u]){
+      change(o,{action:"joinOrder"},u,name,now);
+      if(o.start){
+        o.people[u].from=Math.max(o.start,r.start||0);
+        o.people[u].to=Math.min(o.end,r.end||Infinity);
+      }
+    }
+    ok(!o.lines.some(l=>l.uid===u && l.label.toLowerCase()===r.label.toLowerCase()),"You already added this item. Review your basket.",409);
+    change(o,{action:"item",rev:o.rev,label:r.label,qty:1,total:offer.total,max:r.max},u,name,now);
+    g.requests=g.requests.filter(x=>x!==r);
+    await write();
+    await q("update carts set d=$1,updated=$2 where id=$3",[o,now,o.id]);
+    await notify(q,[host],name+" accepted. "+r.label+" is in your "+o.store+" basket.");
+    await notify(q,[u],r.label+" was added to "+o.store+" with "+o.hostName+". See Orders for details.");
+    return {oid:o.id};
+  }
   if (a === "messages" || a === "send") {
     localOnly();
     if(o)ok(o.people[u] && !o.people[u].removed,"Order chat unavailable",403);
