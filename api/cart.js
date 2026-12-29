@@ -775,6 +775,10 @@ async function googleCallback(req,res){
   }
   res.statusCode=303;res.end();
 }
+function requireConsent(b){
+  if(b.terms!==revision || b.privacy!==revision)
+    throw Object.assign(new Error("Review the current terms and privacy notice before continuing."),{status:400,consent:true});
+}
 async function handler(req, res) {
   const now = Date.now();
   res.setHeader("Cache-Control", "private, no-store");
@@ -825,7 +829,7 @@ async function handler(req, res) {
       await q("update users set loc=null,expires=null where expires<$1", [now]);
     });
   if(a==='googleStart'){
-    ok(b.terms===revision && b.privacy===revision,'Review the current terms and privacy notice before continuing.');
+    requireConsent(b);
     await limit('google:'+ (req.headers['x-vercel-forwarded-for']||'local'),30,900,now);
     // An alias cannot share the OAuth state cookie with the callback host.
     if ('https://'+req.headers.host.toLowerCase() !== publicOrigin()) {
@@ -838,7 +842,7 @@ async function handler(req, res) {
     return {url:g.url};
   }
   if (a === "login" || a === "verify") {
-    ok(b.terms===revision && b.privacy===revision, "Review the current terms and privacy notice before continuing.");
+    requireConsent(b);
     let email = str(b.email, 200).toLowerCase();
     ok(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), "Enter a valid email");
     await limit(
@@ -966,7 +970,7 @@ async function handler(req, res) {
     out.emailStatus = local ? "demo" : await sendSupportMail(ticket, env);
     if (out.emailStatus !== "accepted" && !local) console.warn("Support email not accepted", ticket.id, out.emailStatus);
   }
-  if(["logout","deleteAccount","preparePayout"].includes(a))res.setHeader("Set-Cookie","cc=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"+(local?"":"; Secure"));
+  if(["logout","deleteAccount"].includes(a) || (a==="preparePayout" && out.reauth))res.setHeader("Set-Cookie","cc=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"+(local?"":"; Secure"));
   if (env.VAPID_PRIVATE_KEY && a === "state" && Math.random() < 0.15) {
     const jobs = await tx((q) =>
       q(
@@ -1004,6 +1008,7 @@ export default async (req, res) => {
     res.statusCode = e.status || 500;
     res.end(
       JSON.stringify({
+        ...(e.status===401 || e.consent ? {legalRevision:revision} : {}),
         error: e.status ? e.message : "Request failed. Refresh and try again.",
       }),
     );

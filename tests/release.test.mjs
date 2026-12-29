@@ -62,6 +62,10 @@ test('mock OAuth roundtrip, invite, replay, two accounts, duplicate request, lim
    return response.headers;
  }
  assert.equal((await call('googleStart',terms,'','','https://other.example')).status,403);
+ const stale=await call('googleStart',{...terms,privacy:'old'});
+ assert.equal(stale.status,400);
+ assert.equal(stale.data.legalRevision,revision);
+ assert.equal(stale.headers['Set-Cookie'],undefined);
  const alias=await call('googleStart',terms,'','','http://preview.example','preview.example');
  assert.equal(alias.data.url,'https://'+host+'/?invite='+invite);
  assert.equal(alias.headers['Set-Cookie'],undefined);

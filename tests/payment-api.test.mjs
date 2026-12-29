@@ -26,7 +26,18 @@ test("two concurrent UPI requests, targeted inbox, private records, dispute and 
  }
  const h=await user("Host"),a=await user("First"),b=await user("Second"),c=await user("Other");
  async function setup(upi){
-   await h("preparePayout",{bankName:"Example",upi});
+   const change=!!(await h("state")).me.payout;
+   const result=await h("preparePayout",{bankName:"Example",upi,change});
+   if(!change){
+     assert.equal(result.saved,true);
+     const me=(await h("state")).me;
+     assert.equal(me.payout.upi,upi);
+     assert.equal(me.pendingPayout,undefined);
+     await h("preparePayout",{bankName:"Example",upi:"different@bank",change:false},409);
+     assert.equal((await h("state")).me.payout.upi,upi);
+     return;
+   }
+   assert.equal(result.reauth,true);
    await h("state",{},401);
    const auth={terms:revision,privacy:revision,name:"Host",email:"Host@example.org"};
    const {pin}=await h("login",auth);await h("verify",{...auth,pin});

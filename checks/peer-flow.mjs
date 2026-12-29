@@ -22,9 +22,8 @@ async function member(name){
  await call('verify',{...auth,pin});
  if(name==='Riya'){
   await call('preparePayout',{bankName:'Riya',upi:'riya@example'});
-  const login=await call('login',auth);
-  await call('verify',{...auth,pin:login.pin});
-  await call('confirmPayout',{draft:(await call('state',{})).me.pendingPayout.id});
+  assert.equal((await call('state',{})).me.payout.upi,'riya@example');
+
  }
  await exec('refresh()');
  return {exec,call,root,dlg,canvas,copy:()=>copied,id:exec('M.id'),click:async(a,v='',d=null)=>exec('run('+[a,v,d].map(x=>JSON.stringify(x)).join(',')+')')};

@@ -75,6 +75,17 @@ async function api(action, data = {}, signal) {
   let x;
   try { x=await r.json(); } catch { throw Error("No confirmation received. Refresh before trying again."); }
   if (!r.ok) {
+    if(typeof x.legalRevision==="string" && /^[a-zA-Z0-9.-]+$/.test(x.legalRevision)){
+      window.ccRevision=x.legalRevision;
+      if(["login","googleStart","verify"].includes(action) && r.status===400){
+        auth={};
+        login();
+        const note=document.createElement("p");
+        note.setAttribute("role","alert");
+        note.textContent="The sign-in form has been refreshed. Review the current terms and privacy notice, then tick both boxes to continue.";
+        root.querySelector("form")?.before(note);
+      }
+    }
     if (r.status === 401 && action !== "verify" && !signal?.aborted) {
       M=G=O=undefined; oid=room=reply="";msgs=[];
       S = null;
@@ -121,8 +132,8 @@ const radios = () =>
     M.radius || 300,
   );
 function agreementFields(){
- return `<label class="choice"><input type="checkbox" name="terms" required value="${window.ccRevision}"><span>I am at least 18 and agree to the <a href="/terms.html" target="_blank" rel="noopener">Terms of use</a>.</span></label>
- <label class="choice"><input type="checkbox" name="privacy" required value="${window.ccRevision}"><span>I have read the <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a> and agree to the use of my account and activity data to sign me in, coordinate orders and keep the service secure. Location and push alerts are optional.</span></label>`;
+ return `<label class="choice"><input type="checkbox" name="terms" required value="${window.ccRevision}"><span>I am at least 18 and agree to the <a href="/terms.html?v=${encodeURIComponent(window.ccRevision)}" target="_blank" rel="noopener">Terms of use</a>.</span></label>
+ <label class="choice"><input type="checkbox" name="privacy" required value="${window.ccRevision}"><span>I have read the <a href="/privacy.html?v=${encodeURIComponent(window.ccRevision)}" target="_blank" rel="noopener">Privacy policy</a> and agree to the use of my account and activity data to sign me in, coordinate orders and keep the service secure. Location and push alerts are optional.</span></label>`;
 }
 function login(pin) {
   const {google,otp,testSender,home}=window.ccAuth;
@@ -900,7 +911,7 @@ function payoutPanel(){
    '<details><summary>'+(p?"Change receiving ID":"Set up UPI")+'</summary>'+
    form("preparePayout",field("bankName","Your name as shown in the UPI app",p?.name||"","text",true,'maxlength="70"')+
    field("upi","Your receiving UPI ID",p?.upi||"","text",true,'maxlength="100" placeholder="name@bank"')+
-   "<p>Buyers see these details. Sign back in and confirm within 15 minutes. Finish any active collections first.</p>","Sign in again to save")+"</details>");
+   (p?"<p>Changing your details signs you out on all devices. Sign back in and confirm within 15 minutes.</p>":"<p>Buyers will see this name and UPI ID. Check both before saving.</p>"),p?"Sign in to change details":"Save UPI ID")+"</details>");
 }
 function supportPanel(){
  const mine=S.cases.filter(c=>c.uid===M.id);
@@ -1062,8 +1073,12 @@ async function run(a, v = "", d = null) {
     await refresh();return toast("Pickup update sent.");
   }
   if(a==="preparePayout"){
-    if(!confirm("Sign out on all devices? Sign back in with the same account, then open Account to confirm the receiving ID."))return;
-    await api(a,d);location.replace("/");return;
+    const change=!!M.payout;
+    if(!confirm(change?"Sign out on all devices? Sign back in with the same account, then open Account to confirm the receiving ID.":"Receive payments at "+d.upi.trim()+" ("+d.bankName.trim()+")?"))return;
+    const result=await api(a,{...d,change});
+    if(result.reauth){location.replace("/");return;}
+    await refresh();
+    return toast("UPI ID saved.");
   }
   if(a==="confirmPayout"||a==="discardPayout"){
     const x=M.pendingPayout;
