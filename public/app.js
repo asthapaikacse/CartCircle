@@ -159,7 +159,7 @@ function applySelection(){
   if(room && !oid && (!G?.allowed || G.id!==room)){room="";page="Home"}
 }
 function editing(){
-  return dlg.open || !!document.querySelector("details[open]") || !!document.querySelector("input:focus,textarea:focus,select:focus,button:active") ||
+  return dlg.open || !!document.querySelector("#gate-help[open],details[open]") || !!document.querySelector("input:focus,textarea:focus,select:focus,button:active") ||
     !!document.querySelector('[name="body"]')?.value || !!reply ||
     (page==="Circles" && ($('[name="query"]')?.value??filter)!==filter);
 }
@@ -1380,7 +1380,7 @@ setInterval(() => {
     S &&
     !busy &&
     !document.hidden &&
-    !dlg.open &&
+    !dlg.open && !document.querySelector("#gate-help[open]") &&
     (room || (!$("input:focus") && !$("textarea:focus") && !$("#search") && !$("form input")?.value && page !== "Account"))
   )
     syncView();

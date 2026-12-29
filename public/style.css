@@ -488,3 +488,39 @@ a {
 .balance-strip small{color:inherit;display:block}
 .balance-strip strong,.peer-money{font-size:clamp(19px,3vw,27px);font-variant-numeric:tabular-nums}
 @media(max-width:600px){.balance-strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.balance-strip div{padding:12px}.balance-strip div:last-child{grid-column:1/-1}}
+
+/* Colour schemes and local help */
+body {background:#fff}
+.gb-tools{width:min(1100px,93%);margin:0 auto;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px 0}
+.gb-tools button,.help-topics button{padding:9px 13px;border-radius:24px}
+.login{margin-top:2vh}
+#gate-help[open]{display:flex;flex-direction:column;gap:12px;max-height:90dvh;padding:20px}
+#gate-help .row{flex-wrap:nowrap}
+#gate-help h2{font-size:21px}
+.help-log{height:min(40dvh,340px);min-height:80px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+.help-log .bubble{width:fit-content;max-width:92%;white-space:pre-wrap}
+.help-log .mine{background:#126349;color:#fff}
+.help-log button{display:block;margin-top:10px;font-size:13px;padding:8px 12px}
+.help-topics{display:flex;flex-wrap:wrap;gap:6px}
+.help-topics button{font-size:13px;padding:8px 11px}
+#gate-help form{display:flex;gap:8px}
+#gate-help form>*{margin:0}
+#gate-help form button{width:auto}
+html[data-theme=dark]{color-scheme:dark;background:#000}
+[data-theme=dark] body{background:#000;color:#f4f8f5;--line:#39443f;--green:#19714f}
+[data-theme=dark] :is(header,nav,.card,dialog){background:#151917;color:#f4f8f5}
+[data-theme=dark] :is(.hero,.login){background:#0b231c;border:1px solid var(--line)}
+[data-theme=dark] :is(small,.sub,button.plain){color:#c1cec7}
+[data-theme=dark] .login .card :is(p,.sub,summary){color:#dce9e0!important}
+[data-theme=dark] :is(a,.tag,.pickup-bot b,.pickup-bot svg,.paystats b){color:#b4edb7!important}
+[data-theme=dark] :is(input,select,textarea){background:#080b09;border-color:#64736b;color:#f7faf8}
+[data-theme=dark] ::placeholder{color:#afbeb5}
+[data-theme=dark] :is(.empty,.muted,.bubble,.track,.paystats div,.balance-strip div:last-child){background:#242d28;color:#e6efe8}
+[data-theme=dark] :is(.mine,.pickup-bot,button.alt,.badge,.balance-strip div:nth-child(2)){background:#1d4433;color:#d9f9ce}
+[data-theme=dark] :is(.paystats div:nth-child(3),.paywarning,.badge.gold){background:#44321b;color:#ffe1ae}
+[data-theme=dark] .balance-strip small{color:inherit}
+[data-theme=dark] button.warn{background:#512920;color:#ffd4ca}
+[data-theme=dark] .error{color:#ffb8a3}
+[data-theme=dark] :focus-visible{outline:2px solid #c0ef91;outline-offset:2px}
+[data-theme=dark] .payqr{background:white}
+@media(max-width:480px){.gb-tools{justify-content:space-between}.gb-tools button{font-size:13px}#gate-help[open]{padding:14px;gap:8px}}
