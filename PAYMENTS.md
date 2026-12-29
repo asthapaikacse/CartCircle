@@ -31,7 +31,7 @@ Review the branch before merging into main. Confirm your Vercel deployment uses 
 
 ## Buyer
 
-Approve your share and choose Pay via UPI. Check the amount and payee in your own banking app. Use one method only. Open a supported UPI app, scan from a second device or copy the ID and manually enter your share. Payment apps can restrict links or personal transfers. QR codes are generated locally with no external QR service. Never use a screenshot of a previous QR. A saved code can still be scanned outside GateBasket after its window ends.
+Approve your share and choose Pay via UPI. Check the amount and payee in your own banking app. Use one method only. Scan the QR from a second device or copy the ID and manually enter your share. GateBasket does not launch a payment app. QR codes are generated locally with no external QR service. Never use a screenshot of a previous QR. A saved code can still be scanned outside GateBasket after its window ends.
 
 After you return, close the QR dialog. Use Report successful transfer and enter the bank transaction reference. Never provide a PIN or OTP. Processing remains locked across refreshes. If pending, wait and check with the bank. Only use No debit · reset when you have confirmed no successful or pending debit. A reset cannot reverse a bank payment. The app cannot prevent a duplicate outside its own flow. If a buyer abandons a locked attempt, contact that buyer and the reviewer to reconcile it. There is no automatic timeout for uncertain transfers.
 

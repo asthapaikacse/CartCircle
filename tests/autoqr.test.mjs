@@ -33,9 +33,9 @@ test("automatic QR after approval uses personal net amount and a unique attempt"
    run("O=cart;showPayment(O)");
    assert.match(dialog.innerHTML,/Your items/);
    assert.ok(canvas.width>300);
-   const uri=run("upiLink(O,O.people[uid].attempt)");
+   const uri=run("upiQrPayload(O,O.people[uid].attempt)");
    assert.equal(new URL(uri).searchParams.get("am"),(total/100).toFixed(2));
-   codes.push({uri,grid:run("window.cartQR(upiLink(O,O.people[uid].attempt))")});
+   codes.push({uri,grid:run("window.cartQR(upiQrPayload(O,O.people[uid].attempt))")});
  }
  assert.equal(ids.size,2);
  assert.equal(o.people.h.attempt,undefined);

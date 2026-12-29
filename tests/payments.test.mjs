@@ -57,7 +57,7 @@ test('UPI QR contains exact paise, valid escaped recipient, distinct attempts an
  const root={};const ctx={document:{querySelector:()=>root,addEventListener(){}},location:{search:''},localStorage:{},window:{},URLSearchParams,o:project(o,'a'),t};
  vm.createContext(ctx);
  for(const file of ['qr','app'])vm.runInContext(readFileSync('public/'+file+'.js','utf8').split('window.addEventListener("online"')[0],ctx);
- const uri=vm.runInContext('upiLink(o,t)',ctx);
+ const uri=vm.runInContext('upiQrPayload(o,t)',ctx);
  const detail=vm.runInContext('M={id:"a"};O=o;detail()',ctx);
  assert.match(detail,/Transfer in progress/);
  assert.doesNotMatch(detail,/data-a="startTransfer"/);
@@ -71,4 +71,16 @@ test('UPI QR contains exact paise, valid escaped recipient, distinct attempts an
  assert.match(html,/In progress/);assert.match(html,/Transfer in progress/);assert.doesNotMatch(html,/data-a="startTransfer"/);
  go('resetTransfer','a',{checked:true,attemptId:t.id});go('startTransfer');
  assert.notEqual(t.id,o.people.a.attempt.id);
+});
+
+test('both payment dialogs offer QR and ID copy only',()=>{
+ const source=readFileSync('public/app.js','utf8');
+ assert.doesNotMatch(source,/open\s*upi|location.assign\(uri\)|href=["']upi:/i);
+ for(const name of ['showPayment','peerQR']){
+   const dialog=source.split('function '+name+'(')[1].split('\nfunction ')[0];
+   assert.match(dialog,/Copy UPI ID/);
+   assert.match(dialog,/drawQR\(.*upiQrPayload\(/);
+   assert.doesNotMatch(dialog,/location\b|window.open|href=/);
+ }
+ assert.equal(source.split('upiQrPayload(').length-1,3);
 });

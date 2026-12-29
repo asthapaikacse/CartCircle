@@ -458,7 +458,7 @@ function paymentLog(o){
  '<div class="entry">'+row('<b>'+esc(e.kind)+'</b>',money(e.amount,o.currency))+
  '<small>'+esc(e.name)+' · '+time(e.at)+' · v'+e.version+(e.reference?' · Ref '+esc(e.reference):'')+'</small></div>').join("")+'</details>');
 }
-function upiLink(o,t){
+function upiQrPayload(o,t){
  const data={pa:o.upi,pn:o.pay,am:(t.amount/100).toFixed(2),cu:"INR",tn:"GateBasket "+t.id.slice(0,12),tr:t.id};
  return "upi://pay?"+Object.entries(data).map(([k,v])=>k+"="+encodeURIComponent(v)).join("&");
 }
@@ -489,22 +489,22 @@ function showPayment(o){
  const p=o.people[M.id],t=p?.attempt;
  if(!t || !qrEligible(o,p) || t.version!==o.version || t.amount!==p.due-p.paid)
    return toast("Payment unavailable. Refresh and check your balance.");
- const uri=upiLink(o,t);
+
  modal("Pay "+money(t.amount,"INR"),
   payeeNote(o)+'<b>'+esc(o.pay)+'</b><p>'+esc(o.upi)+'</p>'+
   row("Your items",money(p.base))+row("Shared fees",money(p.fee))+
   row("Discount","−"+money(p.discount))+(p.paid?row("Already paid","−"+money(p.paid)):"")+
   row("<b>Pay now</b>","<b>"+money(t.amount)+"</b>")+
   '<canvas class="payqr" aria-label="UPI payment QR code"></canvas>'+
-  actions(btn("Open UPI app","openUPI","",""),btn("Copy UPI ID","copyUPI"))+
-  '<p class="sub">If your app blocks the link, scan from another phone or use the ID manually. Enter a PIN only in your own UPI app. Close this window to report the result.</p><div class="error"></div>');
+  actions(btn("Copy UPI ID","copyUPI"))+
+  '<p class="sub">Scan this QR from another device, or copy the UPI ID and enter the exact amount manually. Use only one method. Enter a PIN only in your own UPI app. Close this window to report the result.</p><div class="error"></div>');
  const canvas=dlg.querySelector("canvas");
  const expire=()=>{if(!dlg.open || !canvas.isConnected)return;
   if(now()>=o.deadline){dlg.close();toast("Window closed. Check your bank before reporting the result.");return;}
   setTimeout(expire,Math.min(1000,o.deadline-now()));
  };
  expire();
- drawQR(canvas,uri);
+ drawQR(canvas,upiQrPayload(o,t));
 }
 function drawQR(canvas,uri){
  try{
@@ -587,7 +587,7 @@ function peerQR(r){
  modal("Pay "+money(r.amount,"INR"),payeeNote(r)+'<b>'+esc(r.receiverName)+'</b><p>'+esc(r.upi)+'</p><canvas class="payqr" aria-label="UPI payment QR"></canvas>'+
  actions(btn("Copy UPI ID","peerCopy","","",r.id))+
  '<p>Check the payee and amount in your payment app. Use either the QR or the ID once. Enter a PIN only in your UPI app.</p><p>After a successful transfer, close this window and enter the bank reference.</p><div class="error"></div>');
- drawQR(dlg.querySelector("canvas"),upiLink({upi:r.upi,pay:r.receiverName},{amount:r.amount,id:r.attempt}));
+ drawQR(dlg.querySelector("canvas"),upiQrPayload({upi:r.upi,pay:r.receiverName},{amount:r.amount,id:r.attempt}));
 }
 async function peerAction(a,v,d){
  if(a==="peerOpen"){historyPage=0;peerFilter="All";return run("nav","Payments")}
@@ -1099,12 +1099,6 @@ async function run(a, v = "", d = null) {
     return toast("Payment status changed. Check your balance.");
   }
   if(a==="copyUPI"){await navigator.clipboard.writeText(O.upi);return toast("UPI ID copied");}
-  if(a==="openUPI"){
-    const t=O.people[M.id].attempt;
-    if(!t || now()>=O.deadline)return toast("Window closed. Check your bank and close this dialog.");
-    const uri=upiLink(O,t);
-    dlg.close();dlg.innerHTML="";location.assign(uri);return;
-  }
   if(a==="resetTransfer"){
     if(!confirm("Only reset if your bank confirms there is no pending or successful debit. Reset this attempt?"))return;
     d={checked:true,attemptId:O.people[M.id].attempt.id};
