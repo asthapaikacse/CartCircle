@@ -612,7 +612,7 @@ async function main(q, b, user, now) {
     ok(ids.every(i=>g.members[i]),"A participant left or was suspended. Resolve membership first.");
   }
   if (["item", "remove"].includes(a)) localOnly();
-  if(a==="startTransfer")localOnly();
+  if(a==="startTransfer" || (a==="approve" && b.autoQR===true))localOnly();
   change(o, b, u, name, now);
   if (a === "joinOrder" && o.start) {
     o.people[u].from = b.availableFrom;

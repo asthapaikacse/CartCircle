@@ -338,11 +338,26 @@ function upiLink(o,t){
  const data={pa:o.upi,pn:o.pay,am:(t.amount/100).toFixed(2),cu:"INR",tn:"GateBasket "+t.id.slice(0,12),tr:t.id};
  return "upi://pay?"+Object.entries(data).map(([k,v])=>k+"="+encodeURIComponent(v)).join("&");
 }
+function qrEligible(o,p){
+ return o.status==="Collecting" && o.currency==="INR" && !!o.upi && o.host!==M.id &&
+  !p.removed && !p.issue && !p.refunding && !p.sent && p.due>p.paid && now()<o.deadline;
+}
+function approvalButtons(o,p){
+ if(p.approved || (o.host!==M.id && p.due>p.paid && now()>=o.deadline))return "";
+ if(!qrEligible(o,p))return btn("Approve "+money(p.due),"approve","","");
+ return btn("Approve & show QR · "+money(p.due-p.paid),"approve","","","qr")+
+   btn("Approve only","approve");
+}
 function showPayment(o){
- const t=o.people[M.id].attempt;
+ const p=o.people[M.id],t=p?.attempt;
+ if(!t || !qrEligible(o,p) || t.version!==o.version || t.amount!==p.due-p.paid)
+   return toast("Payment unavailable. Refresh and check your balance.");
  const uri=upiLink(o,t);
  modal("Pay "+money(t.amount,"INR"),
   '<p>Check the recipient and amount in your UPI app before paying. Use only one method.</p><b>'+esc(o.pay)+'</b><p>'+esc(o.upi)+'</p>'+
+  row("Your items",money(p.base))+row("Shared fees",money(p.fee))+
+  row("Discount","−"+money(p.discount))+(p.paid?row("Already paid","−"+money(p.paid)):"")+
+  row("<b>Pay now</b>","<b>"+money(t.amount)+"</b>")+
   '<canvas class="payqr" aria-label="UPI payment QR code"></canvas>'+
   actions(btn("Open UPI app","openUPI","",""),btn("Copy UPI ID","copyUPI"))+
   '<p class="sub">If your app blocks the link, scan from another phone or use the ID manually. Enter a PIN only in your own UPI app. Close this window to report the result.</p><div class="error"></div>');
@@ -366,7 +381,7 @@ function drawQR(canvas,uri){
 function paymentActions(o,p){
  if(o.host===M.id || p.removed || p.sent || p.due<=p.paid || !p.approved || p.refunding)return "";
  if(p.attempt)return '<div class="paywarning"><b>Transfer in progress · '+money(p.attempt.amount)+'</b><p>Check your bank first. If pending, wait. Do not send again.</p>'+
- actions(btn("Report successful transfer","sent"),btn("No debit · reset","resetTransfer","","warn"))+'</div>';
+ actions(qrEligible(o,p)?btn("View same QR","resumeQR"):"",btn("Report successful transfer","sent"),btn("No debit · reset","resetTransfer","","warn"))+'</div>';
  if(p.issue)return '<p>Resolve your dispute before paying.</p>';
  if(o.upi && now()>=o.deadline)return '<p>Payment window closed. Ask for an updated quote.</p>';
  return o.upi?actions(btn("Pay "+money(p.due-p.paid)+" via UPI","startTransfer","","")):
@@ -665,7 +680,7 @@ function detail() {
             (o.placeBy < now() ? " · Overdue. Report if unresolved." : "")
           : "") +
         (buy && !p.removed
-          ? `<h3>Quote v${o.version} · ${money(o.bill)}</h3><p>${now()>=o.deadline?"Window closed":"Approve and pay by"} · ${time(o.deadline)}. Direct transfer to ${esc(o.pay)}${o.upi?" · "+esc(o.upi):""}. Verify the recipient independently. Payments are not protected.</p>${actions(!p.approved && (h || p.due<=p.paid || now()<o.deadline) ? a("Approve " + money(p.due), "approve", "", "") : "", a("Compare solo price", "compare"))}${paymentActions(o,p)}`
+          ? `<h3>Quote v${o.version} · ${money(o.bill)}</h3><p>${now()>=o.deadline?"Window closed":"Approve and pay by"} · ${time(o.deadline)}. Direct transfer to ${esc(o.pay)}${o.upi?" · "+esc(o.upi):""}. Verify the recipient independently. Payments are not protected.</p>${actions(approvalButtons(o,p), a("Compare solo price", "compare"))}${paymentActions(o,p)}`
           : "") +
         (pickup && !p.collected && !p.removed
           ? `<p>Collection code · ${badge(p.code)}</p>${a("Nominate collector", "delegate")}`
@@ -840,7 +855,7 @@ function fields(a, v) {
         cash("fees", "Delivery and shared fees", 0) +
         cash("bill", "Actual checkout total") +
         field("pay", "Recipient name or manual transfer instructions", O.pay,"text",true,'maxlength="120"') +
-        (O.currency==="INR"?field("upi","Organiser UPI ID (optional)",O.upi||"","text",false,'maxlength="100" placeholder="name@bank"')+"<small>Enter the bank recipient name above. Check your ID carefully. Leave blank for manual transfers.</small>":"") +
+        (O.currency==="INR"?field("upi","Organiser UPI ID for automatic buyer QRs",O.upi||"","text",false,'maxlength="100" placeholder="name@bank"')+"<small>Enter the bank recipient name above. Check your ID carefully. Each buyer gets a personal QR on approval. Leave blank for manual transfers.</small>":"") +
         field("minutes", "Approval and payment window (minutes)", 10, "number")
       );
     case "sent":
@@ -883,6 +898,13 @@ async function run(a, v = "", d = null) {
     dlg.close();await refresh();return toast("Decision recorded.");
   }
   if (a === "dismiss") {dlg.close();dlg.innerHTML="";return;}
+  if(a==="resumeQR"){
+    const attempt=O.people[M.id].attempt?.id;
+    if(!attempt || !confirm("Only reopen this QR if no payment is pending or successful."))return;
+    await refresh();
+    if(O?.people[M.id]?.attempt?.id===attempt)return showPayment(O);
+    return toast("Payment status changed. Check your balance.");
+  }
   if(a==="copyUPI"){await navigator.clipboard.writeText(O.upi);return toast("UPI ID copied");}
   if(a==="openUPI"){
     const t=O.people[M.id].attempt;
@@ -1161,6 +1183,7 @@ async function run(a, v = "", d = null) {
   )
     return;
   if (a === "approve") {
+    d.autoQR=v==="qr";
     let p = O.people[M.id],
       cap = O.lines.filter(l=>l.uid===M.id).reduce((s, l) => s + l.max, 0);
     if (p.due > cap) {
@@ -1265,7 +1288,7 @@ async function run(a, v = "", d = null) {
   reply = "";
   await refresh();
   if (a === "create" && d.anchor && !r.anchored) toast("Circle created. GPS was too imprecise, so its distance is unverified.");
-  if(a==="startTransfer" && O?.people[M.id]?.attempt)showPayment(O);
+  if((a==="startTransfer" || (a==="approve" && d.autoQR)) && O?.people[M.id]?.attempt)showPayment(O);
   if(a==="report")toast(r.emailStatus === "accepted" ? "Report saved. Email accepted by provider." : r.emailStatus === "demo" ? "Demo report saved; no email sent." : r.emailStatus ? "Report saved. Email unavailable; support can review it in Account." : "Report saved.");
   if(a==="issue")toast("Dispute recorded. Check Account for the reviewer’s response.");
   if(a==="sent")toast("Payment reported. Waiting for the organiser to confirm.");
